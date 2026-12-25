@@ -1,0 +1,20 @@
+# Start it with: docker compose up -d --build
+name: family-frame-cameras
+services:
+  helper:
+    build: .
+    restart: unless-stopped
+    ports:
+      # Only the video. go2rtc's own controls can't be reached from outside.
+      - "8555:8555/tcp"
+      - "8555:8555/udp"
+    volumes:
+      - ./settings:/settings:ro
+      # Your cameras and their links. This stays when you update or rebuild the helper.
+      - cameras:/data
+    read_only: true
+    tmpfs: ["/tmp:uid=1000,gid=1000,mode=700"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+volumes:
+  cameras:

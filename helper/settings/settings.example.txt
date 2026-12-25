@@ -1,0 +1,8 @@
+# Copy this file to settings.txt, next to it, and fill in the two lines. Changes work within a few seconds.
+# You add your cameras on the screen, not here.
+
+# From your frame: Settings, Modules, Cameras, Make a connection code
+code = 
+
+# This computer's own address at home
+address = 192.168.1.20
