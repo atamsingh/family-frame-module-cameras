@@ -1,0 +1,83 @@
+#!/bin/sh
+# Sets up the camera helper, on a Mac or Linux:   sh setup
+# Run it again to update the helper, give it another connection code, or change its address. Your cameras stay.
+set -u
+cd "$(dirname "$0")" || exit 1
+SETTINGS=settings/settings.txt
+
+say() { printf '%s\n' "$@"; } # each on its own line
+stop() { say "" "$@" >&2; exit 1; }
+# Reads a line without showing it, when there's a screen to show it on.
+secretly() {
+  if [ -t 0 ]; then
+    trap 'stty echo; say ""; exit 1' INT TERM
+    stty -echo; IFS= read -r REPLY; got=$?; stty echo; say ""
+    trap - INT TERM
+  else IFS= read -r REPLY; got=$?; fi
+  return $got
+}
+saved() { [ -f "$SETTINGS" ] && sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*//p" "$SETTINGS" | tr -d '\r' | sed 's/[[:space:]]*$//' | tail -n 1; }
+is_address() { printf '%s\n' "$1" | awk -F. 'NF==4 { for (i=1;i<=4;i++) if ($i !~ /^[0-9]+$/ || length($i)>3 || $i>255) exit 1; exit ($1==0 || $1==127) } NF!=4 { exit 1 }'; }
+is_code() { printf '%s\n' "$1" | grep -Eq '^https?://[^[:space:]#]+/helpers/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+#[A-Za-z0-9_-]{20,}$'; }
+
+# 1. Docker
+command -v docker >/dev/null 2>&1 || stop "This needs Docker. Install it from https://docs.docker.com/get-started/get-docker/ and run this again."
+docker info >/dev/null 2>&1 || stop "Docker isn't running, or you may not use it. Start it and run this again."
+docker compose version >/dev/null 2>&1 || stop "Your Docker has no \"docker compose\". Update Docker and run this again."
+
+# 2. This computer's address at home
+guess() {
+  if [ "$(uname)" = Darwin ]; then
+    for i in $(route -n get default 2>/dev/null | awk '/interface:/ { print $2 }') en0 en1; do ipconfig getifaddr "$i" 2>/dev/null && return; done
+  else ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -n 1; fi
+}
+before=$(saved address); now=$(guess | head -n 1)
+[ -n "$before" ] && [ -n "$now" ] && [ "$before" != "$now" ] && say "This computer's address was $before. Now it looks like $now."
+address=${now:-$before}
+while :; do
+  if [ -n "$address" ]; then printf "This computer's address at home: %s. Press Enter if that's right, or type another: " "$address"
+  else printf "This computer's address at home, like 192.168.1.20: "; fi
+  IFS= read -r REPLY || stop "Nothing was changed."
+  REPLY=$(printf '%s' "$REPLY" | tr -d '[:space:]')
+  [ -n "$REPLY" ] && address=$REPLY
+  is_address "$address" && break
+  say "  That isn't an address like 192.168.1.20."
+  address=
+done
+
+# 3. The connection code
+code=$(saved code)
+say "" "On your frame, open Settings, Modules, Cameras, press Make a connection code, and copy it."
+while :; do
+  if [ -n "$code" ]; then printf "Paste the code here (it won't show) and press Enter. Or only press Enter to keep the one you have: "
+  else printf "Paste the code here (it won't show) and press Enter: "; fi
+  secretly || stop "Nothing was changed."
+  REPLY=$(printf '%s' "$REPLY" | tr -d '[:space:]')
+  [ -z "$REPLY" ] && [ -n "$code" ] && break
+  case $REPLY in
+    http://localhost*|http://127.0.0.1*) say "  That code is for a frame that runs on this computer. Open the frame at an address that works from other computers, and copy it there."; continue ;;
+  esac
+  if is_code "$REPLY"; then code=$REPLY; break; fi
+  say "  That isn't the whole code. Use the Copy button next to it, and paste it again."
+done
+
+mkdir -p settings || stop "Couldn't make the settings folder."
+printf '# Written by setup. You add your cameras on the screen, not here.\ncode = %s\naddress = %s\n' "$code" "$address" > "$SETTINGS" || stop "Couldn't write $SETTINGS."
+chmod 644 "$SETTINGS" # the helper runs as another user
+
+# 4. Start it, and see whether it gets there
+say "" "Starting the helper. The first time takes a minute or two..."
+out=$(docker compose up -d --build --force-recreate 2>&1) || { printf '%s\n' "$out" | tail -n 5 >&2; stop "The helper didn't start. Is something else using port 8555?"; }
+tries=0 last=
+while [ $tries -lt "${TRIES:-45}" ]; do
+  tries=$((tries + 1)); sleep "${PAUSE:-2}"
+  last=$(docker compose logs --no-log-prefix 2>/dev/null | grep -i 'connected to your frame' | tail -n 1)
+  case $last in
+    Connected*)
+      say "Connected. Now open Cameras on your frame to add your cameras." "" \
+        "Give this computer a fixed address in your router, so it stays $address."
+      exit 0 ;;
+  esac
+done
+stop "It's running, but it isn't connected yet. ${last:-Your frame may still be waking up.}" \
+  "It keeps trying by itself. To look again: docker compose logs"

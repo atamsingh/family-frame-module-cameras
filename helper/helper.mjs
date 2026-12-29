@@ -317,7 +317,7 @@ export async function talk({ frame, secret }, handle, signal, { log = console, p
       if (signal.aborted) return;
       fails++;
       const long = e.status === 401 || e.status === 409;
-      if (fails === 1 || long) log.error(`Not connected to your frame: ${hide(e.message)}${e.status === 401 ? " Then put it in settings.txt." : ""}`);
+      if (fails === 1 || long) log.error(`Not connected to your frame: ${hide(e.message)}${e.status === 401 ? " Then run setup again, or put it in settings.txt." : ""}`);
       await pause(long ? 60_000 : Math.min(60_000, 2000 * 2 ** (fails - 1)));
     }
   }
@@ -350,7 +350,7 @@ async function main() {
       now = readFileSync(file, "utf8");
     } catch (e) {
       now = "";
-      trouble = e.code === "ENOENT" ? "There's no settings.txt yet. Copy settings/settings.example.txt to settings/settings.txt and fill it in." : `settings.txt can't be read (${e.code}).`;
+      trouble = e.code === "ENOENT" ? "There's no settings.txt yet. Run setup in the helper folder, or copy settings/settings.example.txt to settings/settings.txt and fill it in." : `settings.txt can't be read (${e.code}).`;
     }
     // Twice the same: an editor may be in the middle of writing it.
     if (now === text || (text !== null && now !== seen)) { seen = now; return; }

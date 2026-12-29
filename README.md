@@ -1,73 +1,79 @@
 # Cameras for Family Frame
 
-Your cameras at home on your wall, live, day and night. For any camera that has an RTSP or RTSPS link, whoever made it.
-
-![The tiles, in every size](docs/views.png)
-
-- **One camera** on a tile. Swipe sideways for the next one, or choose one in the tile's settings so it always shows that.
-- **All of them** on a tile, next to each other.
-- **A full page** with every camera, as large as fits. Tap one to have it to itself, in its larger picture if it has one.
-  Swipe or use the arrows for the next, and tap it again for all of them. If nobody touches it, it goes back to the wall after
-  about twelve minutes.
-
-A red dot and the word Live mean that new pictures are arriving right now. When they stop, the screen says so within about
-four seconds, takes the old picture away, and connects again by itself.
-
-The video goes straight from your home to the screen. It never passes through your frame's server, so it works with a frame
-in the cloud, and it only works on screens that are at home too.
+Your cameras at home on your wall, live, day and night. For any camera with an RTSP or RTSPS link, whoever made it.
 
 ![The full page, by day and at night](docs/page.png)
 
-## What you need
+- **One camera** on a tile: swipe for the next, or always show the same one. Or **all of them** on one tile.
+- **A full page** with every camera. Tap one to see it large.
+- A red dot and the word **Live** mean the picture is live right now. If it stops, the screen says so and connects again.
 
-- A Family Frame.
-- Cameras with an **RTSP or RTSPS link**. It looks like `rtsp://…` or `rtsps://…`, and you find it in the camera's own app or
-  settings, or in its manual under RTSP, ONVIF or "third-party". [An example](#an-example-of-where-to-find-a-link).
-- **A computer at home that's always on**, with [Docker](https://docs.docker.com/get-started/get-docker/). A Mac, a small Linux
-  computer or a NAS will do. It runs the helper, which passes the video on.
+## How it works
+
+Your cameras can only be reached inside your home. Your frame is usually somewhere else, in the cloud. So one small program, **the
+helper**, runs on a computer at home and passes the video on:
+
+```
+camera  →  helper, on a computer at home  →  your wall
+                      ↑
+        your frame only introduces the two
+```
+
+The video goes straight from the helper to the screen. It never passes through your frame's server, so it only plays on screens
+that are at home too.
+
+## Where do I run the helper?
+
+On any computer that is **at home**, on the same network as your cameras and your wall, **always on**, and runs
+[Docker](https://docs.docker.com/get-started/get-docker/):
+
+| | |
+|---|---|
+| **A Mac or a Linux computer** you leave on, like a mini PC | The easiest: one command sets it up |
+| **A NAS** that runs Docker | Fine. Set it up [by hand](#by-hand) |
+| **A Raspberry Pi** 4 or 5 | Should do for cameras that send H.264. It may be too slow for H.265 ([why](#is-the-computer-fast-enough)). We haven't tried one |
+| **Windows** with Docker Desktop | Should work, set up [by hand](#by-hand). We haven't tried it |
+
+**Can't it run where my frame runs, like on Render?** No. Nothing out there can reach your cameras, and opening them to the internet
+isn't safe. The video would also use up a free host's traffic within hours.
+
+**What if that computer is off?** Then only the cameras stop, and the screen says so. The rest of your frame carries on, and the
+cameras come back by themselves.
+
+**Does it change anything on my network?** No. The helper calls your frame, so there's nothing to open in your router.
 
 ## Set it up
 
-You do this part once.
+About ten minutes, once.
 
-**1. Add the module.** On your frame, open Settings, Modules, Add a module, and paste
-`atamsingh/family-frame-module-cameras`. On its page, press **Make a connection code** and copy the code.
+**1. Add the module.** On your frame: Settings, Modules, Add a module, and paste `atamsingh/family-frame-module-cameras`.
 
-**2. Fill in two lines.** On the computer that's always on, download this repo (on GitHub: Code, Download ZIP). In
-`helper/settings`, copy `settings.example.txt` to `settings.txt` and fill it in:
-
-```
-code = https://your-frame.example/helpers/cameras/home#…
-address = 192.168.1.20
-```
-
-`address` is that computer's own address at home. On a Mac it's in System Settings under Network, and on Linux
-`hostname -I` shows it.
-
-**3. Start the helper.** In the `helper` folder:
+**2. Start the helper.** On the computer at home, install Docker and start it. Then open Terminal, paste this and press Enter:
 
 ```bash
-docker compose up -d --build
+curl -fsSL https://github.com/atamsingh/family-frame-module-cameras/archive/refs/heads/main.tar.gz | tar xz && sh family-frame-module-cameras-main/helper/setup
 ```
 
-`docker compose logs` should end with "Connected to your frame". From now on it starts with the computer.
+**3. Answer its two questions.**
+- *This computer's address:* it usually finds it. Press Enter.
+- *The connection code:* on the module's page on your frame, press **Make a connection code**, then **Copy**. Paste it in Terminal and
+  press Enter. It doesn't show while you paste.
 
-**4. Add your cameras, on the screen.** Open Cameras from the bar. Give each a name and its link, pasted just as you found it. If
-your camera has a second link with a larger picture, add that too. As soon as you press Save you see the picture, or what's
-wrong with the link.
+**4. When it says "Connected", add your cameras.** Open Cameras on your frame. Give each one a name and paste its link. You see the
+picture right after you save.
 
-Later on, the small button at the top right of the page is for adding, renaming, reordering and removing cameras.
+That's all. The helper starts again with the computer, as long as Docker does. Leave the folder it made where it is.
 
-### Keep that computer's address the same
+**One more thing, so it keeps working:** give that computer a fixed address in your router. Look for "DHCP reservation", "static lease"
+or "fixed IP".
 
-Screens look for the helper at the `address` in `settings.txt`. Routers sometimes hand out another one after a restart. In
-your router, look for "DHCP reservation", "static lease" or "fixed IP" and give this computer its address for good.
+### Where do I find a camera's link?
 
-### An example of where to find a link
+It looks like `rtsp://…` or `rtsps://…`. Look in the camera's app or manual under RTSP, ONVIF or "third-party". Many cameras have two:
+use the smaller one as the link, and the bigger one as the larger picture.
 
-With **UniFi Protect**: open the camera's settings, then Advanced, and turn on RTSP for the qualities you want. Each gets a
-link like `rtsps://192.168.1.1:7441/AbCdEfGh?enableSrtp`. Paste it as it is, with everything after the question mark. Use Low or
-Medium as the link, and High for the larger picture. Menus move between versions, so look for "RTSP" if it isn't there.
+For example, in **UniFi Protect**: open the camera's settings, then Advanced, and turn on RTSP for the qualities you want. Each gets a
+link like `rtsps://192.168.1.1:7441/AbCdEfGh?enableSrtp`. Paste all of it. Menus move between versions, so look for "RTSP".
 
 ## When something's wrong
 
@@ -75,8 +81,8 @@ Medium as the link, and High for the larger picture. Menus move between versions
 |---|---|
 | Set up your cameras | There's no helper yet. Follow the steps above |
 | No cameras yet | The helper is there. Tap to add a camera |
-| The camera helper isn't connected | Is that computer on, and is Docker running? `docker compose logs` in the `helper` folder says what's wrong. After making a new connection code, put it in `settings.txt` |
-| Cameras only work at home | The screen is somewhere else, or on another network, like the one for guests. At home, check that `address` in `settings.txt` is still this computer's address, and that its firewall lets port 8555 in, TCP and UDP |
+| The camera helper isn't connected | Is that computer on, and is Docker running? `docker compose logs` in the `helper` folder says what's wrong. After making a new connection code, run the setup again |
+| Cameras only work at home | The screen is somewhere else, or on another network, like the one for guests. At home, check that `address` in `settings.txt` is still this computer's address (or run the setup again), and that its firewall lets port 8555 in, TCP and UDP |
 | This camera isn't answering | Is the camera on? Open it under the button at the top right to see more: a wrong password, an address where nothing answers, or a link that isn't known any more |
 | This camera isn't sending a picture | It answers, but there's no video. Turn the camera off and on |
 | The picture stopped | It's connecting again by itself, after a second at first and then with longer pauses. After ten minutes it tries every five minutes, or as soon as you touch the screen |
@@ -87,12 +93,14 @@ Medium as the link, and High for the larger picture. Menus move between versions
 
 The helper's log also says what it can't use in `settings.txt`, by line.
 
-**Pictures take a few seconds to appear?** Many cameras send H.265, which not every screen can play. The helper then turns it
-into H.264, and has to wait for the camera's next whole picture. A shorter keyframe interval in the camera's settings, like one
-or two seconds, makes it faster. So does H.264, which needs no turning into anything.
+**Pictures take a few seconds to appear?** The helper is turning H.265 into H.264, and waits for the camera's next whole picture. A
+shorter keyframe interval in the camera's settings, like one or two seconds, makes it faster.
 
-**Is the computer fast enough?** Turning four cameras of 640×360 into H.264 took about a third of one processor core on a recent
-Mac, and one of 1280×720 about a sixth. It only happens while someone's watching. A camera that sends H.264 costs next to nothing.
+### Is the computer fast enough?
+
+Many cameras send H.265, which not every screen can play. Then the helper turns it into H.264, only while someone's watching. On a
+recent Mac, four cameras of 640×360 took about a third of one processor core. Cameras that send H.264 cost next to nothing, so set
+yours to that if the computer is a small one. It also makes pictures appear faster.
 
 ## What goes where
 
@@ -110,74 +118,34 @@ Mac, and one of 1280×720 about a sixth. It only happens while someone's watchin
 
 ## Update it
 
-When your frame says there's an update, press Update on the module's page. Then download this repo again on the computer at
-home, over the old one, and run `docker compose up -d --build` in `helper` once more. Your `settings.txt` and your cameras stay.
+When your frame says there's an update, press Update on the module's page. Then run the command from step 2 again in the same place, and
+press Enter at both questions. Your code and your cameras stay.
 
-To take it away, run `docker compose down -v`. The `-v` removes the cameras and their links too.
+## Remove it
 
-## Already have a list of links?
+Remove the module in Settings. On the computer, run `docker compose down -v` in the `helper` folder. The `-v` deletes your cameras and
+their links too.
 
-You can give them to the helper directly, without a screen. Make a file with a camera on each line: a name, a link and, if there
-is one, the link for the larger picture.
+## By hand
+
+For a NAS, Windows, or when you'd rather not run a script.
+
+Download this repo (on GitHub: Code, Download ZIP). In `helper/settings`, copy `settings.example.txt` to `settings.txt` and fill in
+its two lines:
 
 ```
-Front door = rtsps://192.168.1.1:7441/AbCdEfGh rtsps://192.168.1.1:7441/IjKlMnOp
-Garden = rtsp://viewer:password@192.168.1.31:554/stream2
+code = https://your-frame.example/helpers/cameras/home#…
+address = 192.168.1.20
 ```
 
-In the `helper` folder, with the helper running:
+`code` is the connection code, and `address` is that computer's own address at home. Then, in the `helper` folder:
 
 ```bash
-docker compose exec -T helper cameras import < my-cameras.txt
+docker compose up -d --build
 ```
 
-It says what it added and which lines it couldn't use, without the links. A camera with a name you already have gets the new
-links. Delete the file afterwards.
+`docker compose logs` should end with "Connected to your frame".
 
 ---
 
-## For developers
-
-| | |
-|---|---|
-| `views.js` | The tiles, the full page and setting up. All views on a screen share one set of WebRTC connections |
-| `server.js` | Keeps the list of names, passes offers and changes to the helper, and answers back |
-| `helper/` | A Node program with [go2rtc](https://github.com/AlexxIT/go2rtc), which does RTSP and WebRTC, in an unprivileged container |
-
-`node --test` runs the tests here, and also in `helper`. Pictures come from `npm run pictures -- ../family-frame-module-cameras`
-in the frame's repo.
-
-### Messages to the helper
-
-| `do` | With | Answer |
-|---|---|---|
-| `cameras` | | `{ cameras: [{ id, name, large, rev }] }`. The helper also says this by itself on connecting, and after an import |
-| `watch` | `camera`, `large`, `offer` | `{ answer }`, or `{ no: "address" }`, `"path"`, `"password"`, `"camera"`, `"gone"` |
-| `add` | `name`, `link`, `larger` | `{ cameras, id }`, or `{ no: "name" }`, `"link"`, `"larger"`, `"twice"`, `"many"`, `"disk"` |
-| `change` | `camera`, and what's new: `name`, `link`, `larger` (`null` takes it away) | The same |
-| `order` | `ids` | `{ cameras }` |
-| `remove` | `camera` | `{ cameras }` |
-
-`rev` goes up when a link changes, so screens know to connect again. A new name doesn't interrupt anything.
-
-### The camera file
-
-`/data/cameras.json` in the container, on a volume called `cameras`, readable only by the helper's user. It's replaced as a
-whole or not at all. Links are kept as they were pasted.
-
-```json
-{ "cameras": [{ "id": "a1b2c3d4", "name": "Front door", "links": ["rtsps://…", "rtsps://…"], "rev": 1 }] }
-```
-
-`links` has the usual one first, and the larger one after it if there is one. At most 32 cameras, 60 letters for a name and 500
-for a link. A file that can't be read is kept as `cameras.json.broken`.
-
-### Good to know
-
-- **rtsps:** cameras at home have a self-signed certificate, so it isn't checked (go2rtc's `rtspx`). The `enableSrtp` option in
-  some links would encrypt the video twice in a way go2rtc can't open, so the helper leaves it out.
-- **Only one connection for each camera** in sight, and none for a tile that's covered, off the page, or on a screen that's off.
-- **Live** means that `framesDecoded` goes up and `requestVideoFrameCallback` fires. After 3 seconds without, the picture is
-  dimmed; after 6 it's gone and the connection is made again.
-- **go2rtc's controls** listen inside the container only. Links are given to it while it runs, so they aren't in its settings
-  or in the list of programs.
+Making something with this, or moving a list of cameras? See [DEVELOPERS.md](DEVELOPERS.md).
