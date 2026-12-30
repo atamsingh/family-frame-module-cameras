@@ -370,13 +370,15 @@ function covered(el) {
 const lookAround = () => setTimeout(() => { for (const f of feeds.values()) for (const l of f.looks) l.lookUp(); pump(); }, 100);
 
 class Look {
-  /** `crop` is how much of the picture may fall off to fill its place. */
-  constructor({ page = false, crop = 0, small = false } = {}) {
-    Object.assign(this, { page, crop, small, feed: null, next: null, onScreen: !sight, under: 0, unpainted: 0, painted: false, waiting: 0, blocked: false, said: null });
+  constructor({ page = false } = {}) {
+    Object.assign(this, { page, small: false, feed: null, next: null, onScreen: !sight, under: 0, unpainted: 0, painted: false, waiting: 0, blocked: false, said: null });
     const el = (this.el = document.createElement("div"));
-    el.className = small ? "look small" : "look";
+    el.className = "look";
     el.look = this;
-    el.innerHTML = '<div class="say" role="status"><span></span></div><div class="label"><i></i><b></b><em>Live</em></div>';
+    el.innerHTML = `<div class="say" role="status">${page ? "" : icon("camera")}<span></span></div>${LABEL}`;
+    /** What's around a picture that has another shape than its tile: its own colours, very large and dark. */
+    this.glow = page ? null : Object.assign(document.createElement("canvas"), { className: "glow", width: 3, height: 2 });
+    if (this.glow) el.prepend(this.glow);
     this.video = this.newVideo();
     /** The larger picture on its way, behind the usual one. */
     this.coming = null;
@@ -389,7 +391,8 @@ class Look {
     const video = document.createElement("video");
     Object.assign(video, { muted: true, playsInline: true, autoplay: true, disablePictureInPicture: true, disableRemotePlayback: true });
     video.addEventListener("resize", () => this.fit());
-    this.el.prepend(video);
+    if (this.glow) this.glow.after(video);
+    else this.el.prepend(video);
     return video;
   }
 
@@ -402,7 +405,11 @@ class Look {
    * starts with the usual picture and then goes on to the larger one, to find out about both.
    */
   point(camera, large = false, trying = false) {
-    this.name.textContent = camera.name;
+    if (this.name.textContent !== camera.name) {
+      this.name.textContent = camera.name;
+      this.el.classList.toggle("long", camera.name.length > LONG);
+      this.fit();
+    }
     const wanted = large && camera.large, key = keyOf(camera, wanted);
     if (this.key === key) return;
     const usual = feeds.get(keyOf(camera, false)), goal = feedFor(camera, wanted && !trying);
@@ -473,7 +480,18 @@ class Look {
       this.waiting = 0;
       this.unpainted = 0;
       if (!this.painted) { this.painted = true; this.changed(); }
+      this.shine();
     });
+  }
+
+  /** Once a second, and a little at a time, so it follows the picture without flickering. */
+  shine() {
+    if (!this.glow || this.how === "fill") return;
+    const pen = this.glow.getContext("2d");
+    pen.imageSmoothingQuality = "medium";
+    pen.globalAlpha = this.shone ? 0.3 : 1;
+    pen.drawImage(this.video, 0, 0, 3, 2);
+    this.shone = true;
   }
 
   play() {
@@ -485,7 +503,7 @@ class Look {
     if (video.srcObject === stream) return;
     if (this.waiting) video.cancelVideoFrameCallback(this.waiting);
     video.srcObject = stream;
-    Object.assign(this, { painted: false, unpainted: 0, waiting: 0 });
+    Object.assign(this, { painted: false, unpainted: 0, waiting: 0, shone: false });
     if (stream) { this.play(); this.lookForPicture(); }
   }
 
@@ -514,18 +532,25 @@ class Look {
   changed() {
     this.attach(this.feed?.stream ?? null);
     const { state } = this;
-    if (this.el.dataset.state !== state) this.el.dataset.state = state;
+    if (this.el.dataset.state !== state) { this.el.dataset.state = state; this.fit(); }
     const [full, short] = WORDS[state] ?? ["", ""];
     const words = this.small ? short : full + (["live", "still", "connecting"].includes(state) ? "" : ago(this.feed?.lastLive));
     if (words !== this.said) this.words.textContent = this.said = words;
   }
 
-  /** Fills its place when little of the picture falls off, and shows all of it otherwise. */
+  /** In a tile, the name goes next to the picture when there's room. On a page it's always on the picture. */
   fit() {
     const w = this.el.clientWidth, h = this.el.clientHeight;
-    if (!this.aspect || !w || !h) return;
-    const off = 1 - Math.min(this.aspect, w / h) / Math.max(this.aspect, w / h);
-    this.video.style.objectFit = off <= this.crop ? "cover" : "contain";
+    if (!w || !h) return;
+    if (this.page) {
+      if (!this.aspect) return;
+      this.video.style.objectFit = cut(w, h, this.aspect) <= 0.02 ? "cover" : "contain";
+    } else {
+      const em = parseFloat(getComputedStyle(this.el).fontSize) || 16;
+      this.how = fitIn(this.el, settle(w, h, this.aspect || WIDE, em, this.name.textContent.length), this.video, this.state === "live");
+      const small = w < 11 * em || h < 5.5 * em;
+      if (small !== this.small) { this.small = small; this.el.classList.toggle("small", small); this.changed(); }
+    }
     this.reshaped?.();
   }
 
@@ -542,6 +567,86 @@ class Look {
 }
 
 // ---- Where they go -----------------------------------------------------------------------------------------------
+
+const WIDE = 16 / 9;
+/** How much of a picture may fall off to fill its place: a little of the sky and the ground, and less at the sides, where the door may be. */
+const OFF_HEIGHT = 0.16, OFF_SIDES = 0.1;
+/** A name with more letters than this is a long one. */
+const LONG = 12;
+/** How much of a picture falls off when it fills a place of another shape. */
+const cut = (w, h, aspect) => 1 - Math.min(aspect, w / h) / Math.max(aspect, w / h);
+const between = (least, x, most) => Math.max(least, Math.min(x, most));
+
+/**
+ * Where a picture and its name go in a place of w by h, as [left, top, width, height]. It fills the place when little falls off.
+ * Otherwise all of it is there, and the name goes in the room that leaves: in a "line" under it, or in a "stack" under or
+ * next to it. With too little room for that, the name goes "on" it. `size` is how large the letters are:
+ * smaller for a long name, which gets two lines.
+ */
+export function settle(w, h, aspect, em, letters = 0) {
+  if (cut(w, h, aspect) <= (w / h < aspect ? OFF_SIDES : OFF_HEIGHT)) return { how: "fill", picture: [0, 0, w, h] };
+  const pw = Math.min(w, h * aspect), ph = pw / aspect, side = w - pw, under = h - ph, less = letters > LONG ? 0.75 : 1;
+  if (side >= 5.5 * em && h >= 3.4 * em) {
+    const lw = side < 20 * em ? side : Math.max(16 * em, side * 0.4), x = (side - lw) / 2;
+    return { how: "stack", picture: [x, 0, pw, h], label: [x + pw, 0, lw, h], size: between(0.75 * em, less * Math.min(lw * 0.15, h * 0.19), 3 * em) };
+  }
+  if (under >= 0.8 * em) {
+    const lh = under < 9 * em ? under : Math.max(6 * em, under * 0.6), y = (under - lh) / 2;
+    // On a wide picture one line has the larger letters. A narrow one has no room next to the name.
+    const stack = lh >= (w > 12 * em ? 5.5 : 3.4) * em;
+    return {
+      how: stack ? "stack" : "line", picture: [0, y, w, ph], label: [0, y + ph, w, lh],
+      size: stack ? between(0.75 * em, less * Math.min(w * 0.14, lh * 0.25), 3 * em) : between(0.56 * em, less * Math.min(w * 0.075, lh * 0.55), 1.5 * em),
+    };
+  }
+  return { how: "on", picture: [side / 2, under / 2, pw, ph] };
+}
+
+/** Puts it there. While there's no live picture, the name is at the bottom and the rest is for what's the matter. */
+function fitIn(el, { how, picture, label, size }, video, live) {
+  const put = (e, at) => at ? Object.assign(e.style, { left: `${at[0]}px`, top: `${at[1]}px`, width: `${at[2]}px`, height: `${at[3]}px` }) : e.removeAttribute("style");
+  put(video, picture);
+  video.style.objectFit = how === "fill" ? "cover" : "contain";
+  const foot = el.querySelector(".foot");
+  el.dataset.how = live ? how : "fill";
+  put(foot, live && label);
+  if (live && label) foot.style.fontSize = `${size}px`;
+  return how;
+}
+
+/**
+ * Room for n cameras that fills all of w by h, as [left, top, width, height]: in rows, or in columns next to each other,
+ * whichever shows them largest. When they don't come out even, the first ones get the most room, instead of leaving a spot empty.
+ */
+export function spread(n, w, h, gap, aspect = WIDE) {
+  let best = { score: 0, places: [] };
+  for (const across of [false, true]) {
+    // Columns are rows with everything the other way around.
+    const [W, H, shape] = across ? [h, w, 1 / aspect] : [w, h, aspect];
+    for (let lines = 1; lines <= n; lines++) {
+      const counts = Array.from({ length: lines }, (_, i) => Math.floor((n + i) / lines));
+      const wide = (count) => (W - gap * (count - 1)) / count, sum = counts.reduce((t, c) => t + wide(c), 0);
+      const places = [];
+      let y = 0, score = 0;
+      for (const count of counts) {
+        const pw = wide(count), ph = ((H - gap * (lines - 1)) * pw) / sum;
+        for (let i = 0; i < count; i++) places.push(across ? [y, i * (pw + gap), ph, pw] : [i * (pw + gap), y, pw, ph]);
+        score += count * Math.min(pw, ph * shape) * (across ? aspect : 1);
+        y += ph + gap;
+      }
+      // All as large as each other is calmer to look at, when it's close.
+      if (n % lines === 0) score *= 1.1;
+      if (score > best.score + 0.5) best = { score, places };
+    }
+  }
+  return best.places;
+}
+
+/** How many places there are for n cameras. Fewer than n when pictures would get too small to see: then the last one says how many more there are. */
+export function howMany(n, w, h, gap, em, aspect = WIDE) {
+  for (let m = n; m > 2; m--) if (spread(m, w, h, gap, aspect).every(([, , pw, ph]) => Math.min(pw, ph * aspect) >= 4 * em)) return m;
+  return Math.min(n, 2);
+}
 
 /** The most picture for n cameras in w by h. Shapes from `narrow` to `wide` (width / height) are fine. */
 export function arrange(n, w, h, gap, narrow, wide) {
@@ -562,32 +667,74 @@ const css = `
   .tile { position: relative; width: 100%; height: 100%; overflow: hidden; cursor: pointer; touch-action: pan-y; user-select: none; -webkit-user-select: none; border-radius: inherit; }
   .grid { width: 100%; height: 100%; min-height: 0; display: flex; flex-wrap: wrap; place-content: center; overflow: hidden; }
   .look { position: relative; flex: none; overflow: hidden; background: color-mix(in srgb, var(--ink) 9%, transparent); color: var(--ink); }
-  .tile > .look { width: 100%; height: 100%; }
+  .tile .grid { position: relative; display: block; }
+  .tile .look { position: absolute; width: 100%; height: 100%; container-type: size; }
+  .tile .look[data-state="live"]:not([data-how="fill"]) { background: rgb(12 16 20); }
+  .look .glow { position: absolute; width: 100%; height: 100%; opacity: .45; display: none; pointer-events: none; }
+  .look[data-state="live"]:not([data-how="fill"]) .glow { display: block; }
+  svg.glow { filter: blur(1.5em); transform: scale(1.4); }
   .look video, .look > svg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
   .look video { visibility: hidden; }
   .look[data-state="live"] video { visibility: visible; }
   .look[data-state="still"] video { visibility: visible; opacity: .3; filter: grayscale(1); }
   .say { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; padding: .5em .8em 1.8em; line-height: 1.3; text-wrap: balance; }
   .small .say { padding: .2em .3em 1.5em; }
-  .look[data-state="live"] .say { display: none; }
-  .label { position: absolute; left: .4em; bottom: .4em; max-width: calc(100% - .8em); display: flex; align-items: center; gap: .4em; padding: .15em .6em; border-radius: 1em; background: var(--glass); color: #fff; line-height: 1.4; pointer-events: none; }
+  .tile .say { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .5em; padding: .4em .6em calc(clamp(.56em, min(11cqh, 6.5cqw), 1.4em) * 1.6); font-size: clamp(.6em, min(5.5cqw, 9cqh), 2em); }
+  .tile .small .say { gap: .2em; font-size: clamp(.56em, min(10cqw, 12cqh), 1em); }
+  .sign { flex: none; width: min(22cqh, 26cqw); height: min(22cqh, 26cqw); fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; opacity: .35; }
+  .look[data-state="live"] .say { display: none !important; }
+  .foot { position: absolute; left: .4em; right: .4em; bottom: .4em; display: flex; align-items: center; justify-content: space-between; gap: .4em; line-height: 1.4; pointer-events: none; }
+  .label, .dots { padding: .15em .6em; border-radius: 1em; background: var(--glass); color: #fff; }
+  .label { min-width: 0; display: flex; align-items: center; gap: .4em; }
   .label b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .label i, .label em { display: none; flex: none; }
   .label i { width: .55em; height: .55em; border-radius: 50%; background: #ff5a4d; }
   .label em { font-style: normal; opacity: .8; }
   .look[data-state="live"] .label i, .look[data-state="live"] .label em { display: block; }
-  .small .label { left: .2em; bottom: .2em; max-width: calc(100% - .4em); padding: 0 .45em; font-size: .85em; }
-  .look.small[data-state] .label em { display: none; }
-  .dots { position: absolute; z-index: 1; right: .4em; bottom: .4em; display: flex; gap: .35em; align-items: center; height: 1.7em; padding: 0 .6em; border-radius: 1em; background: var(--glass); color: #fff; pointer-events: none; }
+  .small .foot { left: .2em; right: .2em; bottom: .2em; font-size: .85em; }
+  .small .label, .small .dots { padding: 0 .45em; }
+  .look.small[data-state]:not([data-how="stack"]) .label em { display: none; }
+  .dots { flex: none; display: flex; gap: .35em; align-items: center; min-height: 1.4em; }
   .dots i { width: .45em; height: .45em; border-radius: 50%; background: #fff; opacity: .4; }
   .dots i.on { opacity: 1; }
-  .few .dots { right: .2em; bottom: .2em; height: 1.4em; padding: 0 .45em; font-size: .85em; }
-  .many .label { max-width: calc(100% - var(--dots) - 1.2em); }
-  .whole { position: absolute; inset: 0; display: grid; place-content: center; gap: .3em; text-align: center; padding: .8em; line-height: 1.35; text-wrap: balance; }
+
+  /* In a tile, letters grow with the picture, and shrink with it so they never cover much. */
+  .tile .foot { --in: max(.35em, var(--radius) * .3); left: var(--in); right: var(--in); bottom: var(--in); font-size: clamp(.56em, min(11cqh, 6.5cqw), 1.4em); }
+  @container (max-width: 13em) { .tile .look:not([data-how="stack"]) .label em { display: none; } .tile .label { padding: 0 .45em; } .tile .dots { padding: 0 .45em; } }
+  @container (max-width: 20em) { .tile .long:not([data-how="stack"]) .label em { display: none; } }
+  /* Next to the picture, or under it. */
+  .tile [data-how="line"] .foot, .tile [data-how="stack"] .foot { right: auto; bottom: auto; padding: 0 .6em; }
+  .tile [data-how="line"] .label, .tile [data-how="line"] .dots, .tile [data-how="stack"] .label, .tile [data-how="stack"] .dots { padding: 0; background: none; }
+  .tile [data-how="stack"] .foot { flex-direction: column; justify-content: center; gap: .35em; text-align: center; line-height: 1.15; }
+  .tile [data-how="stack"] .label { width: 100%; flex-wrap: wrap; justify-content: center; gap: .3em .4em; }
+  .tile [data-how="stack"] .label b { flex: 0 0 100%; order: -1; white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+  .tile [data-how="stack"] .label em { display: block; font-size: .7em; }
+  .tile [data-how="stack"] .label i { width: .4em; height: .4em; }
+  .tile [data-how="stack"] .dots { font-size: .7em; min-height: 0; } .tile [data-how="stack"] .dots i { width: .5em; height: .5em; }
+  .more { position: absolute; display: grid; place-content: center; text-align: center; background: var(--field); color: var(--ink); container-type: size; }
+  .more span { font: 700 clamp(.56em, min(17cqw, 30cqh), 2em)/1.15 var(--font-display); }
+
+  .whole { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .3em; text-align: center; padding: .8em; line-height: 1.35; text-wrap: balance; }
   .whole b { font: 700 1.3em/1.2 var(--font-display); }
   .whole span { color: var(--dim); }
-  .few .whole { padding: .3em; } .few .whole b { font-size: 1em; }
-  [hidden], .whole :empty { display: none !important; }
+  .whole div { display: grid; gap: .3em; }
+  .tile .whole { container-type: size; padding: 0; }
+  .tile .words { display: flex; flex-direction: column; align-items: center; gap: .5em; padding: 0 .5em; font-size: clamp(.72em, min(6.5cqw, 8.5cqh), 2.6em); }
+  /* Low and wide: the drawing next to the words. No drawing where the words need the room. */
+  @container (max-width: 11em) or (max-height: 5em) { .sign { display: none; } }
+  @container (max-aspect-ratio: 4/5) {
+    .tile .words { font-size: clamp(.72em, 9cqw, 2.6em); }
+    .tile .say { font-size: clamp(.6em, 6.5cqw, 2em); }
+  }
+  @container (max-height: 7em) and (max-aspect-ratio: 5/2) { .words .sign { display: none; } }
+  @container (min-aspect-ratio: 5/2) {
+    .tile .words, .tile .say { flex-direction: row; gap: .8em; }
+    .tile .words { font-size: clamp(.72em, min(4cqw, 2.2cqw + 5cqh), 2.6em); text-align: left; }
+    .tile .say { font-size: clamp(.6em, min(4cqw, 14cqh), 2em); }
+    .tile .say span { max-width: 21em; }
+    .sign { width: 34cqh; height: 34cqh; }
+  }
+  [hidden], .whole :is(b, span):empty { display: none !important; }
 
   .page { height: 100%; container-type: inline-size; display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); gap: .5em; padding: .5em; }
   .top { display: flex; align-items: center; gap: .5em; min-height: 2.4em; }
@@ -629,6 +776,7 @@ const css = `
 `;
 
 const ICONS = {
+  camera: '<rect x="2.5" y="6.5" width="13" height="11" rx="2.5"/><path d="M15.5 11l6-3.5v9l-6-3.5"/>',
   back: '<path d="M15 5l-7 7 7 7"/>',
   next: '<path d="M9 5l7 7-7 7"/>',
   up: '<path d="M5 15l7-7 7 7"/>',
@@ -637,7 +785,11 @@ const ICONS = {
   setup: '<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.5"/><circle cx="8" cy="17" r="2.5"/>',
   all: '<rect x="4" y="4" width="6.5" height="6.5" rx="1"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1"/>',
 };
-const icon = (name) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
+const icon = (name) => `<svg${name === "camera" ? ' class="sign"' : ""} viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
+/** The name of a camera, and whether it's live. */
+const LABEL = '<div class="foot"><div class="label"><i></i><b></b><em>Live</em></div></div>';
+/** One message for the whole tile. */
+const WHOLE = `<div class="whole" hidden><div class="words">${icon("camera")}<div><b></b><span></span></div></div></div>`;
 
 /** Sideways goes to another camera, anything else is a tap. */
 function swipes(el, { swipe, tap }) {
@@ -671,10 +823,9 @@ const lastShown = new Map();
 const beside = (list, id, step) => list[(Math.max(0, list.findIndex((c) => c.id === id)) + step + list.length) % list.length];
 
 function mountOne(el, frame) {
-  el.innerHTML = `<style>${css}</style><div class="tile" role="button" tabindex="0"><div class="dots" hidden></div><div class="whole" hidden><b></b><span></span></div></div>`;
-  const tile = el.querySelector(".tile"), dots = el.querySelector(".dots"), whole = el.querySelector(".whole");
-  const small = frame.cols < 5 || frame.rows < 3;
-  tile.classList.toggle("few", small);
+  el.innerHTML = `<style>${css}</style><div class="tile" role="button" tabindex="0">${WHOLE}</div>`;
+  const tile = el.querySelector(".tile"), whole = el.querySelector(".whole"), words = whole.querySelectorAll("b, span");
+  const dots = Object.assign(document.createElement("div"), { className: "dots" }), most = Math.max(4, Math.min(8, frame.cols - 1));
   const chosen = frame.settings.camera?.value, picked = chosen && chosen !== "all" ? chosen : null;
   const box = el.getBoundingClientRect(), place = `${frame.size} ${Math.round(box.x)} ${Math.round(box.y)}`;
   let look = null, index = 0, dotted = "";
@@ -702,10 +853,9 @@ function mountOne(el, frame) {
     const camera = problem ? null : (list.find((c) => c.id === (picked ?? lastShown.get(place) ?? look?.camera.id)) ?? list[Math.min(index, list.length - 1)]);
     const many = !!camera && !picked && list.length > 1;
     whole.hidden = !problem;
-    tile.classList.toggle("many", many);
-    if (problem) { whole.children[0].textContent = problem[0]; whole.children[1].textContent = small ? "" : problem[1]; }
-    if (!camera) { look?.done(); look = null; dots.hidden = true; tile.setAttribute("aria-label", "Cameras"); return; }
-    if (!look) { look = new Look({ crop: 0.3, small }); tile.append(look.el); }
+    if (problem) problem.forEach((text, i) => { words[i].textContent = text; });
+    if (!camera) { look?.done(); look = null; tile.setAttribute("aria-label", "Cameras"); return; }
+    if (!look) { look = new Look(); tile.append(look.el); look.el.querySelector(".foot").append(dots); }
     index = list.indexOf(camera);
     look.point(camera);
     tile.setAttribute("aria-label", `${camera.name}. Opens all cameras`);
@@ -713,24 +863,30 @@ function mountOne(el, frame) {
     const now = `${index + 1}/${list.length}`;
     if (!many || now === dotted) return;
     dotted = now;
-    if (list.length > (small ? 4 : 8)) dots.textContent = now;
+    if (list.length > most) dots.textContent = now;
     else dots.replaceChildren(...list.map((_, i) => Object.assign(document.createElement("i"), { className: i === index ? "on" : "" })));
-    tile.style.setProperty("--dots", `${dots.offsetWidth}px`);
   }
   return { changed: draw, tick: () => look?.tick(), done: () => look?.done() };
 }
 
 /** Several cameras in one place, for the tile with all of them and for the full page. */
-function gridOf(host, { page, crop, narrow, wide, gap }) {
-  host.insertAdjacentHTML("beforeend", '<div class="grid"></div><div class="whole" hidden><b></b><span></span></div>');
-  const grid = host.querySelector(".grid"), whole = host.querySelector(".whole");
-  let looks = [], large = false;
+function gridOf(host, { page, gap }) {
+  host.insertAdjacentHTML("beforeend", `<div class="grid"></div>${WHOLE}`);
+  const grid = host.querySelector(".grid"), whole = host.querySelector(".whole"), words = whole.querySelectorAll("b, span");
+  if (page) whole.querySelector(".sign").remove();
+  const more = Object.assign(document.createElement("div"), { className: "more", innerHTML: "<span></span>" });
+  let looks = [], large = false, given = [], shape = WIDE;
+
+  const room = () => { const em = parseFloat(getComputedStyle(host).fontSize) || 16; return { w: grid.clientWidth, h: grid.clientHeight, em, g: gap * em }; };
+  /** The usual shape of these pictures. */
+  const usual = () => { const all = looks.map((l) => l.aspect).filter(Boolean).sort((a, b) => a - b); return all[all.length >> 1] ?? WIDE; };
 
   const lay = () => {
-    const w = grid.clientWidth, h = grid.clientHeight, em = parseFloat(getComputedStyle(host).fontSize) || 16, g = gap * em;
+    const { w, h, em, g } = room();
     if (!w || !h || !looks.length) return;
-    const shape = large && looks[0].aspect ? [looks[0].aspect, looks[0].aspect] : [narrow, wide];
-    const cell = arrange(looks.length, w, h, g, ...shape);
+    if (!page) return layTile(w, h, g);
+    const fits = large && looks[0].aspect ? [looks[0].aspect, looks[0].aspect] : [WIDE, WIDE];
+    const cell = arrange(looks.length, w, h, g, ...fits);
     grid.style.gap = `${g}px`;
     const small = cell.w < 13 * em || cell.h < 6 * em;
     looks.forEach((l, i) => {
@@ -741,13 +897,20 @@ function gridOf(host, { page, crop, narrow, wide, gap }) {
       l.changed();
     });
   };
-  const resized = new ResizeObserver(lay);
+  /** All of the tile is for the pictures. When they don't all fit, the last place says how many more there are. */
+  function layTile(w, h, g) {
+    shape = usual();
+    const places = spread(looks.length + (more.isConnected ? 1 : 0), w, h, g, shape);
+    [...looks.map((l) => l.el), more].forEach((e, i) => { if (places[i]) ["left", "top", "width", "height"].forEach((side, j) => { e.style[side] = `${places[i][j]}px`; }); });
+    for (const l of looks) l.fit();
+  }
+  const resized = new ResizeObserver(() => (page ? lay() : shown.show(given)));
   resized.observe(grid);
 
   const tell = (problem) => {
     whole.hidden = !problem;
     grid.style.visibility = problem ? "hidden" : "";
-    if (problem) problem.forEach((text, i) => { if (whole.children[i].textContent !== text) whole.children[i].textContent = text; });
+    if (problem) problem.forEach((text, i) => { if (words[i].textContent !== text) words[i].textContent = text; });
   };
   /** One message instead of the same one on every picture. */
   const same = () => {
@@ -759,17 +922,25 @@ function gridOf(host, { page, crop, narrow, wide, gap }) {
     return null;
   };
 
-  return {
+  const shown = {
     show(cameras, wantLarge = false) {
-      const problem = wholeProblem(), before = looks;
+      const problem = wholeProblem(), before = looks, { w, h, em, g } = room();
+      given = cameras;
       if (problem) cameras = [];
+      const fit = page || !w || !h ? cameras.length : howMany(cameras.length, w, h, g, em, usual());
+      if (fit < cameras.length) {
+        more.firstChild.textContent = `and ${cameras.length - fit + 1} more`;
+        cameras = cameras.slice(0, fit - 1);
+        grid.append(more);
+      } else more.remove();
       // The ones that stay keep their place, so nothing blinks when a camera is added or renamed.
-      looks = cameras.map((c) => before.find((l) => l.camera.id === c.id) ?? new Look({ page, crop }));
+      looks = cameras.map((c) => before.find((l) => l.camera.id === c.id) ?? new Look({ page }));
       large = wantLarge;
       cameras.forEach((c, i) => looks[i].point(c, large));
       for (const l of before) if (!looks.includes(l)) l.done();
       looks.forEach((l, i) => {
-        l.reshaped = large ? lay : null;
+        // A tile looks again at which grid is best once it knows the shape of the pictures.
+        l.reshaped = large ? lay : page ? null : () => { if (usual() !== shape) lay(); };
         l.el.tabIndex = 0;
         l.el.setAttribute("role", "button");
         l.el.setAttribute("aria-label", large ? `${l.camera.name}. Back to all cameras` : `${l.camera.name}. Shows it large`);
@@ -784,6 +955,7 @@ function gridOf(host, { page, crop, narrow, wide, gap }) {
     anyLive: () => looks.some((l) => l.state === "live"),
     done() { resized.disconnect(); this.clear(); },
   };
+  return shown;
 }
 
 /** Room next to the first and last of a row, so there are never more in it than planned. */
@@ -797,8 +969,7 @@ const onKey = (e, act) => { if (e.target.look && (e.key === "Enter" || e.key ===
 function mountAll(el, frame) {
   el.innerHTML = `<style>${css}</style><div class="tile"></div>`;
   const tile = el.querySelector(".tile");
-  tile.classList.toggle("few", frame.cols < 5 || frame.rows < 3);
-  const grid = gridOf(tile, { page: false, crop: 0.3, narrow: 1.3, wide: 2.2, gap: 0.2 });
+  const grid = gridOf(tile, { page: false, gap: 0.2 });
   const open = (look) => { look?.play(); frame.openFull(look ? { camera: look.camera.id } : undefined); };
   tile.addEventListener("click", (e) => open(e.target.closest?.(".look")?.look));
   tile.addEventListener("keydown", (e) => onKey(e, open));
@@ -1009,7 +1180,7 @@ function setupOf(host) {
     }
     if (!house.connected && find(".bad").hidden) problem("helper");
     if (!camera) return;
-    if (!look) { look = new Look({ page: true, crop: 0.02 }); find(".there").append(look.el); }
+    if (!look) { look = new Look({ page: true }); find(".there").append(look.el); }
     look.point(camera, true, true);
     tellResult();
   }
@@ -1061,7 +1232,7 @@ function mountPage(el, frame) {
       <button class="round quiet set" aria-label="Set up cameras" title="Set up cameras" hidden>${icon("setup")}</button></div>
     <div class="body"><div class="setup" hidden></div></div></div>`;
   const find = (s) => el.querySelector(s), body = find(".body");
-  const grid = gridOf(body, { page: true, crop: 0.02, narrow: 16 / 9, wide: 16 / 9, gap: 0.4 });
+  const grid = gridOf(body, { page: true, gap: 0.4 });
   /** The camera that's shown large, or null for all of them. */
   let one = frame.opened?.camera ?? null;
   const cameFor = one;
@@ -1159,35 +1330,39 @@ const SCENES = [
 
 /** Drawn, and never taken for the real thing: only while people are choosing. */
 function mountExample(el, frame) {
-  const page = frame.view === "page", one = frame.view === "one", small = one && (frame.cols < 5 || frame.rows < 3);
+  const page = frame.view === "page", one = frame.view === "one", em = 0.3 * frame.cell;
   el.innerHTML = `<style>${css}</style>` + (page
     ? `<div class="page"><div class="top"><button class="back">${icon("back")}Back</button><h1>Cameras</h1><button class="round quiet" aria-label="Set up cameras">${icon("setup")}</button></div><div class="body"><div class="grid"></div></div></div>`
-    : `<div class="tile${one ? " many" : ""}${small ? " few" : ""}" style="--dots: 4.4em">${one ? '<div class="dots"><i class="on"></i><i></i><i></i><i></i></div>' : '<div class="grid"></div>'}</div>`);
-  const host = el.querySelector(one ? ".tile" : ".grid");
+    : '<div class="tile"><div class="grid"></div></div>');
+  const grid = el.querySelector(".grid");
   const looks = SCENES.slice(0, one ? 1 : 4).map(([name, drawing]) => {
     const look = document.createElement("div");
-    look.className = small ? "look small" : "look";
+    look.className = "look";
     look.dataset.state = "live";
-    look.innerHTML = `${drawing}<div class="label"><i></i><b></b><em>Live</em></div>`;
+    look.innerHTML = `${page ? "" : drawing.replace("<svg", '<svg class="glow"').replace("xMidYMid slice", "none")}${drawing}${LABEL}`;
     look.querySelector("b").textContent = name;
+    if (one) look.querySelector(".foot").insertAdjacentHTML("beforeend", '<div class="dots"><i class="on"></i><i></i><i></i><i></i></div>');
     return look;
   });
-  host.append(...looks);
-  if (one) return;
-  const em = 0.3 * frame.cell, g = (page ? 0.4 : 0.2) * em;
+  grid.append(...looks);
   const lay = () => {
-    const w = host.clientWidth, h = host.clientHeight;
+    const w = grid.clientWidth, h = grid.clientHeight, g = (page ? 0.4 : 0.2) * em;
     if (!w || !h) return;
-    const cell = arrange(looks.length, w, h, g, page ? 16 / 9 : 1.3, page ? 16 / 9 : 2.2);
-    host.style.gap = `${g}px`;
-    looks.forEach((l, i) => {
-      Object.assign(l.style, { width: `${cell.w}px`, height: `${cell.h}px`, ...rowEnds(i, looks.length, cell, w, g) });
-      l.classList.toggle("small", cell.w < 13 * em || cell.h < 6 * em);
+    if (page) {
+      const cell = arrange(looks.length, w, h, g, WIDE, WIDE);
+      grid.style.gap = `${g}px`;
+      looks.forEach((l, i) => {
+        Object.assign(l.style, { width: `${cell.w}px`, height: `${cell.h}px`, ...rowEnds(i, looks.length, cell, w, g) });
+        l.classList.toggle("small", cell.w < 13 * em || cell.h < 6 * em);
+      });
+    } else spread(looks.length, w, h, g).forEach(([x, y, lw, lh], i) => {
+      Object.assign(looks[i].style, { left: `${x}px`, top: `${y}px`, width: `${lw}px`, height: `${lh}px` });
+      fitIn(looks[i], settle(lw, lh, WIDE, em), looks[i].querySelector("svg:not(.glow)"), true);
     });
   };
   lay();
   const resized = new ResizeObserver(lay);
-  resized.observe(host);
+  resized.observe(grid);
   return () => resized.disconnect();
 }
 

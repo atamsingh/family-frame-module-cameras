@@ -71,6 +71,19 @@ for a link. A file that can't be read is kept as `cameras.json.broken`.
 - **go2rtc's controls** listen inside the container only. Links are given to it while it runs, so they aren't in its settings
   or in the list of programs.
 
+## Every size
+
+Two functions in `views.js` decide where things go in a tile, from the room there is and not from a list of sizes. Both have tests.
+
+- `spread` puts the cameras in rows or columns that fill the tile, whichever shows them largest. When they don't come out even, the
+  first ones get more room, so no spot stays empty. `howMany` keeps every picture at least 4em wide: when there are more cameras
+  than that allows, the last spot says "and 3 more".
+- `settle` does one picture. It fills its place when at most 10% of the width or 16% of the height falls off. Otherwise all of it is
+  there, and the name goes in the room beside or under it, on a very blurred copy of the picture: a canvas of 3 by 2 pixels, drawn once
+  a second.
+
+`npm run sizes` has no camera, so give it a `data.mjs` that also stands in for `RTCPeerConnection` and for the video.
+
 ## Importing a list of cameras
 
 You can give them to the helper directly, without a screen. Make a file with a camera on each line: a name, a link and, if there
