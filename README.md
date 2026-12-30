@@ -108,7 +108,7 @@ it there. Your frame and the helper don't save it, and take one only when somebo
 | This camera isn't answering | Is the camera on? Open it under the button at the top right to see more: a wrong password, an address where nothing answers, or a link that isn't known any more |
 | This camera isn't sending a picture | It answers, but there's no video. Turn the camera off and on |
 | The picture stopped | It's connecting again by itself, after a second at first and then with longer pauses. After ten minutes it tries every five minutes, or as soon as you touch the screen |
-| This screen can't play more cameras at once | Small screens can only play a few videos. Tap one to watch it, or put fewer on the wall |
+| This screen can't play more cameras at once | Small screens can only play a few videos. Tap one to watch it, or put fewer next to each other |
 | This screen can't play this camera's video | Try the camera's other link, or set the camera to H.264 |
 | This browser can't show live video | It has no WebRTC. Use a newer browser |
 | An assistant says the helper needs an update | Follow [Update it](#update-it), both parts |

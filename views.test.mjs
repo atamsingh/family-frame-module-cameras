@@ -64,6 +64,13 @@ test("a picture and its name fit in a tile of any size", () => {
   }
 });
 
+test("on a phone, a name is never too small to read", () => {
+  for (const cell of [55, 60]) for (let c = 3; c <= 6; c++) for (let r = 2; r <= 8; r++) for (const share of [1, 2]) {
+    const w = ((c - 0.14) * cell) / share, h = ((r - 0.14) * cell) / share, { how, label, size } = settle(w, h, WIDE, cell * 0.3, 6, 0, 12), what = `${c}x${r} of ${cell}, 1 of ${share * share}`;
+    if (how === "line" || how === "stack") assert.ok(size >= 12 && size * (how === "stack" ? 3.8 : 1.4) <= label[3] + 1, `${what}: ${size} in ${label[3]}`);
+  }
+});
+
 test("the arrows are large enough to press, and leave most of the picture free", () => {
   for (const em of [EM, 13, 48]) for (let c = 3; c <= 21; c++) for (let r = 2; r <= 12; r++) {
     // A phone's cells are 32 pixels, and its letters at least 13.

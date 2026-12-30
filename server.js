@@ -21,7 +21,7 @@ const WHY = {
   away: "the helper at home stopped answering",
 };
 const AWAY = "The camera helper at home isn't connected, so there are no pictures now. The computer it runs on may be off, or Docker isn't running there.";
-const OLD = "The camera helper at home needs an update before it can take pictures. Live video on the wall still works. Someone has to run its setup again on the computer it runs on: \"Update it\" in the README of the Cameras module says how.";
+const OLD = "The camera helper at home needs an update before it can take pictures. Live video on your screens still works. Someone has to run its setup again on the computer it runs on: \"Update it\" in the README of the Cameras module says how.";
 const NONE = "There are no cameras yet. Someone can add them on the frame: open Cameras there.";
 /** The same still for everyone who asks within so many milliseconds, and then it's gone. */
 const SHARED = 5000;

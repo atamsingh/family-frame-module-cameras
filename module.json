@@ -2,7 +2,7 @@
   "id": "cameras",
   "name": "Cameras",
   "description": "Your cameras at home, live, day and night. For any camera with an RTSP or RTSPS link. The video goes straight from your home to the screen. Needs a small helper on a computer at home.",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "contract": 1,
   "views": [
     { "id": "one", "sizes": ["6x4", "12x7", "8x5", "4x3", "3x2"], "min": "3x2", "max": "21x12" },

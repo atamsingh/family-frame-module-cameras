@@ -557,7 +557,7 @@ class Look {
       this.video.style.objectFit = cut(w, h, this.aspect) <= 0.02 ? "cover" : "contain";
     } else {
       const em = parseFloat(getComputedStyle(this.el).fontSize) || 16;
-      this.how = fitIn(this.el, settle(w, h, this.aspect || WIDE, em, this.name.textContent.length, this.arrow), this.video, this.state === "live");
+      this.how = fitIn(this.el, settle(w, h, this.aspect || WIDE, em, this.name.textContent.length, this.arrow, leastFor(em)), this.video, this.state === "live");
       const small = w < 11 * em || h < 5.5 * em;
       if (small !== this.small) { this.small = small; this.el.classList.toggle("small", small); this.changed(); }
       this.letters();
@@ -580,10 +580,13 @@ class Look {
 // ---- Where they go -----------------------------------------------------------------------------------------------
 
 const WIDE = 16 / 9;
+const PHONE = "(pointer: coarse) and (max-width: 500px)";
 /** How much of a picture may fall off to fill its place: a little of the sky and the ground, and less at the sides, where the door may be. */
 const OFF_HEIGHT = 0.16, OFF_SIDES = 0.1;
 /** A name with more letters than this is a long one. */
 const LONG = 12;
+/** The smallest letters of a name, in a tile with this `em`. On a phone an em is so small that they need more of it. */
+const leastFor = (em) => Math.max(0.56 * em, matchMedia(PHONE).matches ? 12 : 0);
 /** How much of a picture falls off when it fills a place of another shape. */
 const cut = (w, h, aspect) => 1 - Math.min(aspect, w / h) / Math.max(aspect, w / h);
 const between = (least, x, most) => Math.max(least, Math.min(x, most));
@@ -592,22 +595,22 @@ const between = (least, x, most) => Math.max(least, Math.min(x, most));
  * Where a picture and its name go in a place of w by h, as [left, top, width, height]. It fills the place when little falls off.
  * Otherwise all of it is there, and the name goes in the room that leaves: in a "line" under it, or in a "stack" under or
  * next to it. With too little room for that, the name goes "on" it. `size` is how large the letters are:
- * smaller for a long name, which gets two lines. A name next to the picture leaves room for an arrow at the end of the tile.
+ * smaller for a long name, which gets two lines, and never under `least`. A name next to the picture leaves room for an arrow at the end of the tile.
  */
-export function settle(w, h, aspect, em, letters = 0, arrow = 0) {
+export function settle(w, h, aspect, em, letters = 0, arrow = 0, least = 0.56 * em) {
   if (cut(w, h, aspect) <= (w / h < aspect ? OFF_SIDES : OFF_HEIGHT)) return { how: "fill", picture: [0, 0, w, h] };
   const pw = Math.min(w, h * aspect), ph = pw / aspect, side = w - pw, under = h - ph, less = letters > LONG ? 0.75 : 1;
   if (side >= Math.max(5.5 * em, 4.5 * em + arrow) && h >= 3.4 * em) {
     const most = side < 20 * em ? side : Math.max(16 * em, side * 0.4), x = (side - most) / 2, lw = Math.min(most, side - x - arrow);
     return { how: "stack", picture: [x, 0, pw, h], label: [x + pw, 0, lw, h], size: between(0.75 * em, less * Math.min(lw * 0.15, h * 0.19), 3 * em) };
   }
-  if (under >= 0.8 * em) {
+  if (under >= Math.max(0.8 * em, least * 1.4)) {
     const lh = under < 9 * em ? under : Math.max(6 * em, under * 0.6), y = (under - lh) / 2;
     // On a wide picture one line has the larger letters. A narrow one has no room next to the name.
     const stack = lh >= (w > 12 * em ? 5.5 : 3.4) * em;
     return {
       how: stack ? "stack" : "line", picture: [0, y, w, ph], label: [0, y + ph, w, lh],
-      size: stack ? between(0.75 * em, less * Math.min(w * 0.14, lh * 0.25), 3 * em) : between(0.56 * em, less * Math.min(w * 0.075, lh * 0.55), 1.5 * em),
+      size: stack ? between(0.75 * em, less * Math.min(w * 0.14, lh * 0.25), 3 * em) : between(least, less * Math.min(w * 0.075, lh * 0.55), 1.5 * em),
     };
   }
   return { how: "on", picture: [side / 2, under / 2, pw, ph] };
@@ -765,7 +768,7 @@ const css = `
   .dots i.on { opacity: 1; }
 
   /* In a tile, letters grow with the picture, and shrink with it so they never cover much. */
-  .tile .foot { --in: max(.35em, var(--radius) * .3); left: var(--in); right: var(--in); bottom: var(--in); font-size: calc(clamp(.56em, min(11cqh, 6.5cqw), 1.4em) * var(--letters, 1)); }
+  .tile .foot { --in: max(.35em, var(--radius) * .3); left: var(--in); right: var(--in); bottom: var(--in); font-size: calc(clamp(var(--least, .56em), min(11cqh, 6.5cqw), 1.4em) * var(--letters, 1)); }
   @container (max-width: 13em) { .tile .look:not([data-how="stack"]) .label em { display: none; } .tile .label { padding: 0 .45em; } .tile .dots { padding: 0 .45em; } }
   @container (max-width: 20em) { .tile .long:not([data-how="stack"]) .label em { display: none; } }
   /* Next to the picture, or under it. */
@@ -834,12 +837,13 @@ const css = `
   .field input::placeholder { color: var(--dim); }
   .try { display: grid; gap: .6em; align-content: start; min-width: 0; }
   .try .look { width: 100%; aspect-ratio: 16 / 9; cursor: default; }
-  @container (max-width: 26em) { .top .all span { display: none; } .top .all { padding: 0; } }
+  @container (max-width: 26em) { .top :is(.all, .back) span { display: none; } .top :is(.all, .back) { padding: 0; } .top { gap: .3em; } .top h1 { margin: 0 .1em; font-size: 1.4em; } }
   @media (pointer: coarse) {
     .tile { font-size: max(1em / var(--text-scale, 1), 13px); }
     .page { font-size: max(1em, 16px); }
     .page button, .field input { min-height: 44px; min-width: 44px; }
   }
+  @media ${PHONE} { .tile { --least: max(.56em, 12px); } }
 `;
 
 const ICONS = {
@@ -1313,7 +1317,7 @@ let leftSetup = 0;
 
 function mountPage(el, frame) {
   el.innerHTML = `<style>${css}</style><div class="page">
-    <div class="top"><button class="back">${icon("back")}Back</button><h1></h1>
+    <div class="top"><button class="back" aria-label="Back">${icon("back")}<span>Back</span></button><h1></h1>
       <button class="all" aria-label="All cameras" hidden>${icon("all")}<span>All</span></button>
       <button class="round prev" aria-label="Previous camera" hidden>${icon("back")}</button>
       <button class="round next" aria-label="Next camera" hidden>${icon("next")}</button>
@@ -1420,7 +1424,7 @@ const SCENES = [
 function mountExample(el, frame) {
   const page = frame.view === "page", one = frame.view === "one", em = 0.3 * frame.cell;
   el.innerHTML = `<style>${css}</style>` + (page
-    ? `<div class="page"><div class="top"><button class="back">${icon("back")}Back</button><h1>Cameras</h1><button class="round quiet" aria-label="Set up cameras">${icon("setup")}</button></div><div class="body"><div class="grid"></div></div></div>`
+    ? `<div class="page"><div class="top"><button class="back" aria-label="Back">${icon("back")}<span>Back</span></button><h1>Cameras</h1><button class="round quiet" aria-label="Set up cameras">${icon("setup")}</button></div><div class="body"><div class="grid"></div></div></div>`
     : `<div class="one"><div class="tile"><div class="grid"></div></div>${one ? ARROWS : ""}</div>`);
   const grid = el.querySelector(".grid");
   const looks = SCENES.slice(0, one ? 1 : 4).map(([name, drawing]) => {
@@ -1448,7 +1452,7 @@ function mountExample(el, frame) {
     const arrow = putArrows(el.querySelector(".one"), one, w, h, em);
     spread(looks.length, w, h, g).forEach(([x, y, lw, lh], i) => {
       Object.assign(looks[i].style, { left: `${x}px`, top: `${y}px`, width: `${lw}px`, height: `${lh}px` });
-      fitIn(looks[i], settle(lw, lh, WIDE, em, 0, arrow), looks[i].querySelector("svg:not(.glow)"), true);
+      fitIn(looks[i], settle(lw, lh, WIDE, em, 0, arrow, leastFor(em)), looks[i].querySelector("svg:not(.glow)"), true);
       letter(looks[i], frame.text ?? 1, () => lookCut(looks[i]));
     });
   };
