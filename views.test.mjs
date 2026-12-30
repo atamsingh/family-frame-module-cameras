@@ -1,7 +1,7 @@
 // Checks how pictures are laid out, and swiping. The rest of the views needs a browser. Run it with: node --test
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { arrange, arrows, howMany, pause, settle, spread, swipes } from "./views.js";
+import { arrange, arrows, howMany, letter, pause, settle, spread, swipes } from "./views.js";
 
 const WIDE = 16 / 9;
 
@@ -109,4 +109,21 @@ test("says how many more there are when pictures would get too small", () => {
   const places = (n, c, r) => howMany(n, px(c), px(r), 5, EM);
   assert.deepEqual([places(4, 4, 2), places(9, 4, 2), places(9, 4, 3), places(9, 12, 8)], [4, 6, 9, 9]);
   for (let n = 1; n <= 32; n++) for (let c = 4; c <= 21; c++) for (let r = 2; r <= 12; r++) assert.ok(places(n, c, r) >= Math.min(n, 4) && places(n, c, r) <= n, `${n} in ${c}x${r}`);
+});
+
+test("letters get smaller as asked, and larger as far as they fit", () => {
+  /** Something with letters of `size`, where larger than `most` is cut, or than `brief` without the extras. */
+  const at = (scale, { size = 20, most = 1.2, brief = 1.2, touch = false } = {}) => {
+    const now = {}, box = { style: { setProperty: (_, by) => { now.by = by; } }, classList: { toggle: (_, on) => { now.brief = on; } }, querySelectorAll: () => [{ textContent: "Garden", clientWidth: 100 }] };
+    globalThis.matchMedia = () => ({ matches: touch });
+    globalThis.getComputedStyle = () => ({ fontSize: `${size}px` });
+    letter(box, scale, () => now.by > (now.brief ? brief : most) + 1e-9);
+    delete globalThis.matchMedia; delete globalThis.getComputedStyle;
+    return now;
+  };
+  assert.deepEqual([0.6, 0.8, 1, 1.1, 1.6].map((s) => at(s).by), [0.6, 0.8, 1, 1.1, 1.2]);
+  assert.deepEqual(at(1.6, { brief: 1.5 }), { by: 1.5, brief: true }, "without the extras before it stops growing");
+  assert.deepEqual(at(1.6, { most: 0.9, brief: 0.9 }), { by: 1, brief: false }, "never smaller than usual, also when it's cut already");
+  assert.equal(at(0.6, { size: 10 }).by, 0.9, "still readable");
+  assert.equal(at(0.6, { size: 12, touch: true }).by, 1);
 });

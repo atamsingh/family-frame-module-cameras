@@ -370,8 +370,8 @@ function covered(el) {
 const lookAround = () => setTimeout(() => { for (const f of feeds.values()) for (const l of f.looks) l.lookUp(); pump(); }, 100);
 
 class Look {
-  constructor({ page = false } = {}) {
-    Object.assign(this, { page, small: false, arrow: 0, feed: null, next: null, onScreen: !sight, under: 0, unpainted: 0, painted: false, waiting: 0, blocked: false, said: null });
+  constructor({ page = false, scale = 1 } = {}) {
+    Object.assign(this, { page, scale, lettered: "", small: false, arrow: 0, feed: null, next: null, onScreen: !sight, under: 0, unpainted: 0, painted: false, waiting: 0, blocked: false, said: null });
     const el = (this.el = document.createElement("div"));
     el.className = "look";
     el.look = this;
@@ -536,6 +536,16 @@ class Look {
     const [full, short] = WORDS[state] ?? ["", ""];
     const words = this.small ? short : full + (["live", "still", "connecting"].includes(state) ? "" : ago(this.feed?.lastLive));
     if (words !== this.said) this.words.textContent = this.said = words;
+    this.letters();
+  }
+
+  /** Larger or smaller letters, when something that matters for it is different. */
+  letters() {
+    if (this.page || this.scale === 1) return;
+    const { el } = this, looks = [el.clientWidth, el.clientHeight, this.arrow, this.how, el.dataset.state, this.said, this.name.textContent, el.querySelector(".dots")?.childNodes.length, document.fonts?.status].join("|");
+    if (looks === this.lettered || !el.clientWidth) return;
+    this.lettered = looks;
+    letter(el, this.scale, () => lookCut(el));
   }
 
   /** In a tile, the name goes next to the picture when there's room. On a page it's always on the picture. */
@@ -550,6 +560,7 @@ class Look {
       this.how = fitIn(this.el, settle(w, h, this.aspect || WIDE, em, this.name.textContent.length, this.arrow), this.video, this.state === "live");
       const small = w < 11 * em || h < 5.5 * em;
       if (small !== this.small) { this.small = small; this.el.classList.toggle("small", small); this.changed(); }
+      this.letters();
     }
     this.reshaped?.();
   }
@@ -611,6 +622,45 @@ export function arrows(w, h, em) {
   return size < 32 ? null : { size, middle: y + ph / 2 };
 }
 
+/**
+ * How large the letters in a picture, or in a message for the whole tile, are for someone who wants them at `scale`: this is where
+ * that's decided. The picture keeps its room. Larger goes as far as nothing is `cut`, without the word Live or the drawing if that helps.
+ */
+export function letter(box, scale, cut) {
+  const set = (by, brief) => { box.style.setProperty("--letters", by); box.classList.toggle("brief", brief); };
+  if (scale <= 1) {
+    set(1, false);
+    if (scale === 1) return;
+    // Small, but not too small to read.
+    const readable = matchMedia("(pointer: coarse)").matches ? 13 : 9;
+    const least = Math.min(...[...box.querySelectorAll("b, span")].filter((e) => e.textContent && e.clientWidth).map((e) => parseFloat(getComputedStyle(e).fontSize)));
+    return set(Math.max(scale, Math.min(1, readable / least)), false);
+  }
+  for (let tenths = Math.round(scale * 10); tenths > 10; tenths--) for (const brief of [false, true]) {
+    set(tenths / 10, brief);
+    if (!cut()) return;
+  }
+  set(1, false);
+}
+const over = (e) => e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1;
+/** Whether something on or next to a picture has no room, or a name is broken in the middle of a word. */
+function lookCut(el) {
+  const name = el.querySelector(".label b"), foot = el.querySelector(".foot"), say = el.querySelector(".say");
+  name.style.overflowWrap = "normal";
+  const cut = name.scrollWidth > name.clientWidth + 1 || name.scrollHeight > name.clientHeight * 1.2;
+  name.style.overflowWrap = "";
+  if (cut || over(foot)) return true;
+  const spans = (e) => { const all = [...e.children].map((c) => c.getBoundingClientRect()).filter((b) => b.height); return [Math.min(...all.map((b) => b.top)), Math.max(...all.map((b) => b.bottom))]; };
+  const [top, bottom] = spans(foot);
+  // Next to the picture, with some air above and below.
+  if (el.dataset.how === "stack" && bottom - top > foot.clientHeight * 0.88) return true;
+  if (!say || el.dataset.state === "live") return false;
+  // What's the matter stays between the top and the name.
+  const [first, last] = spans(say);
+  return over(say) || first < say.getBoundingClientRect().top || last > top;
+}
+const wholeCut = (whole) => { const words = whole.querySelector(".words"); return over(words) || words.offsetWidth > whole.clientWidth || words.offsetHeight > whole.clientHeight; };
+
 /** Puts it there. While there's no live picture, the name is at the bottom and the rest is for what's the matter. */
 function fitIn(el, { how, picture, label, size }, video, live) {
   const put = (e, at) => at ? Object.assign(e.style, { left: `${at[0]}px`, top: `${at[1]}px`, width: `${at[2]}px`, height: `${at[3]}px` }) : e.removeAttribute("style");
@@ -619,7 +669,7 @@ function fitIn(el, { how, picture, label, size }, video, live) {
   const foot = el.querySelector(".foot");
   el.dataset.how = live ? how : "fill";
   put(foot, live && label);
-  if (live && label) foot.style.fontSize = `${size}px`;
+  if (live && label) foot.style.fontSize = `calc(${size}px * var(--letters, 1))`;
   return how;
 }
 
@@ -673,7 +723,8 @@ const css = `
   button, input { font: inherit; color: inherit; }
   button { cursor: pointer; }
   :focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }
-  .tile { position: relative; width: 100%; height: 100%; overflow: hidden; cursor: pointer; touch-action: pan-y; user-select: none; -webkit-user-select: none; border-radius: inherit; }
+  /* An em in a tile is always the usual one, so where things go never changes. How large someone wants the letters is in --letters. */
+  .tile { position: relative; width: 100%; height: 100%; font-size: calc(1em / var(--text-scale, 1)); overflow: hidden; cursor: pointer; touch-action: pan-y; user-select: none; -webkit-user-select: none; border-radius: inherit; }
   .one { position: relative; width: 100%; height: 100%; touch-action: pan-y; user-select: none; -webkit-user-select: none; border-radius: inherit; }
   .side { position: absolute; left: 0; width: var(--arrow); height: var(--arrow); translate: 0 -50%; padding: 0; border: 0; background: none; display: grid; place-content: center; border-radius: 50%; -webkit-tap-highlight-color: transparent; }
   .side.next { left: auto; right: 0; }
@@ -694,9 +745,9 @@ const css = `
   .look[data-state="still"] video { visibility: visible; opacity: .3; filter: grayscale(1); }
   .say { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; padding: .5em .8em 1.8em; line-height: 1.3; text-wrap: balance; }
   .small .say { padding: .2em .3em 1.5em; }
-  .tile .say { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .5em; padding: .4em calc(.6em + var(--arrow, 0px)) calc(clamp(.56em, min(11cqh, 6.5cqw), 1.4em) * 1.6); font-size: clamp(.6em, min(5.5cqw, 9cqh), 2em); }
-  .tile .small .say { gap: .2em; font-size: clamp(.56em, min(10cqw, 12cqh), 1em); }
-  .sign { flex: none; width: min(22cqh, 26cqw); height: min(22cqh, 26cqw); fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; opacity: .35; }
+  .tile .say { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .5em; padding: .4em calc(.6em + var(--arrow, 0px)) calc(clamp(.56em, min(11cqh, 6.5cqw), 1.4em) * 1.6 * var(--letters, 1)); font-size: calc(clamp(.6em, min(5.5cqw, 9cqh), 2em) * var(--letters, 1)); }
+  .tile .small .say { gap: .2em; font-size: calc(clamp(.56em, min(10cqw, 12cqh), 1em) * var(--letters, 1)); }
+  .sign { flex: none; width: calc(min(22cqh, 26cqw) * var(--letters, 1)); height: calc(min(22cqh, 26cqw) * var(--letters, 1)); fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; opacity: .35; }
   .look[data-state="live"] .say { display: none !important; }
   .foot { position: absolute; left: .4em; right: .4em; bottom: .4em; display: flex; align-items: center; justify-content: space-between; gap: .4em; line-height: 1.4; pointer-events: none; }
   .label, .dots { padding: .15em .6em; border-radius: 1em; background: var(--glass); color: #fff; }
@@ -714,7 +765,7 @@ const css = `
   .dots i.on { opacity: 1; }
 
   /* In a tile, letters grow with the picture, and shrink with it so they never cover much. */
-  .tile .foot { --in: max(.35em, var(--radius) * .3); left: var(--in); right: var(--in); bottom: var(--in); font-size: clamp(.56em, min(11cqh, 6.5cqw), 1.4em); }
+  .tile .foot { --in: max(.35em, var(--radius) * .3); left: var(--in); right: var(--in); bottom: var(--in); font-size: calc(clamp(.56em, min(11cqh, 6.5cqw), 1.4em) * var(--letters, 1)); }
   @container (max-width: 13em) { .tile .look:not([data-how="stack"]) .label em { display: none; } .tile .label { padding: 0 .45em; } .tile .dots { padding: 0 .45em; } }
   @container (max-width: 20em) { .tile .long:not([data-how="stack"]) .label em { display: none; } }
   /* Next to the picture, or under it. */
@@ -726,28 +777,29 @@ const css = `
   .tile [data-how="stack"] .label em { display: block; font-size: .7em; }
   .tile [data-how="stack"] .label i { width: .4em; height: .4em; }
   .tile [data-how="stack"] .dots { font-size: .7em; min-height: 0; } .tile [data-how="stack"] .dots i { width: .5em; height: .5em; }
+  .brief .label em, .brief .sign, .tile .brief[data-how="stack"] .label i { display: none !important; }
   .more { position: absolute; display: grid; place-content: center; text-align: center; background: var(--field); color: var(--ink); container-type: size; }
-  .more span { font: 700 clamp(.56em, min(17cqw, 30cqh), 2em)/1.15 var(--font-display); }
+  .more span { font: 700 calc(clamp(.56em, min(17cqw, 30cqh), 2em) * var(--letters, 1))/1.15 var(--font-display); }
 
   .whole { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .3em; text-align: center; padding: .8em; line-height: 1.35; text-wrap: balance; }
   .whole b { font: 700 1.3em/1.2 var(--font-display); }
   .whole span { color: var(--dim); }
   .whole div { display: grid; gap: .3em; }
   .tile .whole { container-type: size; padding: 0; }
-  .tile .words { display: flex; flex-direction: column; align-items: center; gap: .5em; padding: 0 .5em; font-size: clamp(.72em, min(6.5cqw, 8.5cqh), 2.6em); }
+  .tile .words { display: flex; flex-direction: column; align-items: center; gap: .5em; padding: 0 .5em; font-size: calc(clamp(.72em, min(6.5cqw, 8.5cqh), 2.6em) * var(--letters, 1)); }
   /* Low and wide: the drawing next to the words. No drawing where the words need the room. */
   @container (max-width: 11em) or (max-height: 5em) { .sign { display: none; } }
   @container (max-aspect-ratio: 4/5) {
-    .tile .words { font-size: clamp(.72em, 9cqw, 2.6em); }
-    .tile .say { font-size: clamp(.6em, 6.5cqw, 2em); }
+    .tile .words { font-size: calc(clamp(.72em, 9cqw, 2.6em) * var(--letters, 1)); }
+    .tile .say { font-size: calc(clamp(.6em, 6.5cqw, 2em) * var(--letters, 1)); }
   }
   @container (max-height: 7em) and (max-aspect-ratio: 5/2) { .words .sign { display: none; } }
   @container (min-aspect-ratio: 5/2) {
     .tile .words, .tile .say { flex-direction: row; gap: .8em; }
-    .tile .words { font-size: clamp(.72em, min(4cqw, 2.2cqw + 5cqh), 2.6em); text-align: left; }
-    .tile .say { font-size: clamp(.6em, min(4cqw, 14cqh), 2em); }
+    .tile .words { font-size: calc(clamp(.72em, min(4cqw, 2.2cqw + 5cqh), 2.6em) * var(--letters, 1)); text-align: left; }
+    .tile .say { font-size: calc(clamp(.6em, min(4cqw, 14cqh), 2em) * var(--letters, 1)); }
     .tile .say span { max-width: 21em; }
-    .sign { width: 34cqh; height: 34cqh; }
+    .sign { width: calc(34cqh * var(--letters, 1)); height: calc(34cqh * var(--letters, 1)); }
   }
   [hidden], .whole :is(b, span):empty { display: none !important; }
 
@@ -784,7 +836,7 @@ const css = `
   .try .look { width: 100%; aspect-ratio: 16 / 9; cursor: default; }
   @container (max-width: 26em) { .top .all span { display: none; } .top .all { padding: 0; } }
   @media (pointer: coarse) {
-    .tile { font-size: max(1em, 13px); }
+    .tile { font-size: max(1em / var(--text-scale, 1), 13px); }
     .page { font-size: max(1em, 16px); }
     .page button, .field input { min-height: 44px; min-width: 44px; }
   }
@@ -857,7 +909,7 @@ function mountOne(el, frame) {
   const all = el.querySelector(".one"), tile = el.querySelector(".tile"), whole = el.querySelector(".whole"), words = whole.querySelectorAll("b, span");
   const dots = Object.assign(document.createElement("div"), { className: "dots" }), most = Math.max(4, Math.min(8, frame.cols - 1));
   const chosen = frame.settings.camera?.value, picked = chosen && chosen !== "all" ? chosen : null;
-  const box = el.getBoundingClientRect(), place = `${frame.size} ${Math.round(box.x)} ${Math.round(box.y)}`;
+  const scale = frame.text ?? 1, box = el.getBoundingClientRect(), place = `${frame.size} ${Math.round(box.x)} ${Math.round(box.y)}`;
   let look = null, index = 0, dotted = "";
 
   const go = (step) => {
@@ -885,9 +937,9 @@ function mountOne(el, frame) {
     const many = !!camera && !picked && list.length > 1;
     const arrow = putArrows(all, many, all.clientWidth, all.clientHeight, parseFloat(getComputedStyle(tile).fontSize) || 16);
     whole.hidden = !problem;
-    if (problem) problem.forEach((text, i) => { words[i].textContent = text; });
+    if (problem) { problem.forEach((text, i) => { words[i].textContent = text; }); letter(whole, scale, () => wholeCut(whole)); }
     if (!camera) { look?.done(); look = null; tile.setAttribute("aria-label", "Cameras"); return; }
-    if (!look) { look = new Look(); tile.append(look.el); look.el.querySelector(".foot").append(dots); }
+    if (!look) { look = new Look({ scale }); tile.append(look.el); look.el.querySelector(".foot").append(dots); }
     index = list.indexOf(camera);
     if (look.arrow !== arrow) { look.arrow = arrow; look.fit(); }
     look.point(camera);
@@ -898,12 +950,13 @@ function mountOne(el, frame) {
     dotted = now;
     if (list.length > most) dots.textContent = now;
     else dots.replaceChildren(...list.map((_, i) => Object.assign(document.createElement("i"), { className: i === index ? "on" : "" })));
+    look.letters();
   }
   return { changed: draw, tick: () => look?.tick(), done: () => look?.done() };
 }
 
 /** Several cameras in one place, for the tile with all of them and for the full page. */
-function gridOf(host, { page, gap }) {
+function gridOf(host, { page, gap, scale = 1 }) {
   host.insertAdjacentHTML("beforeend", `<div class="grid"></div>${WHOLE}`);
   const grid = host.querySelector(".grid"), whole = host.querySelector(".whole"), words = whole.querySelectorAll("b, span");
   if (page) whole.querySelector(".sign").remove();
@@ -936,6 +989,7 @@ function gridOf(host, { page, gap }) {
     const places = spread(looks.length + (more.isConnected ? 1 : 0), w, h, g, shape);
     [...looks.map((l) => l.el), more].forEach((e, i) => { if (places[i]) ["left", "top", "width", "height"].forEach((side, j) => { e.style[side] = `${places[i][j]}px`; }); });
     for (const l of looks) l.fit();
+    if (more.isConnected && scale !== 1) letter(more, scale, () => over(more));
   }
   const resized = new ResizeObserver(() => (page ? lay() : shown.show(given)));
   resized.observe(grid);
@@ -944,6 +998,7 @@ function gridOf(host, { page, gap }) {
     whole.hidden = !problem;
     grid.style.visibility = problem ? "hidden" : "";
     if (problem) problem.forEach((text, i) => { if (words[i].textContent !== text) words[i].textContent = text; });
+    if (problem && !page && scale !== 1) letter(whole, scale, () => wholeCut(whole));
   };
   /** One message instead of the same one on every picture. */
   const same = () => {
@@ -967,7 +1022,7 @@ function gridOf(host, { page, gap }) {
         grid.append(more);
       } else more.remove();
       // The ones that stay keep their place, so nothing blinks when a camera is added or renamed.
-      looks = cameras.map((c) => before.find((l) => l.camera.id === c.id) ?? new Look({ page }));
+      looks = cameras.map((c) => before.find((l) => l.camera.id === c.id) ?? new Look({ page, scale }));
       large = wantLarge;
       cameras.forEach((c, i) => looks[i].point(c, large));
       for (const l of before) if (!looks.includes(l)) l.done();
@@ -1002,7 +1057,7 @@ const onKey = (e, act) => { if (e.target.look && (e.key === "Enter" || e.key ===
 function mountAll(el, frame) {
   el.innerHTML = `<style>${css}</style><div class="tile"></div>`;
   const tile = el.querySelector(".tile");
-  const grid = gridOf(tile, { page: false, gap: 0.2 });
+  const grid = gridOf(tile, { page: false, gap: 0.2, scale: frame.text });
   const open = (look) => { look?.play(); frame.openFull(look ? { camera: look.camera.id } : undefined); };
   tile.addEventListener("click", (e) => open(e.target.closest?.(".look")?.look));
   tile.addEventListener("keydown", (e) => onKey(e, open));
@@ -1394,6 +1449,7 @@ function mountExample(el, frame) {
     spread(looks.length, w, h, g).forEach(([x, y, lw, lh], i) => {
       Object.assign(looks[i].style, { left: `${x}px`, top: `${y}px`, width: `${lw}px`, height: `${lh}px` });
       fitIn(looks[i], settle(lw, lh, WIDE, em, 0, arrow), looks[i].querySelector("svg:not(.glow)"), true);
+      letter(looks[i], frame.text ?? 1, () => lookCut(looks[i]));
     });
   };
   lay();
