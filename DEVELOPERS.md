@@ -81,6 +81,9 @@ Two functions in `views.js` decide where things go in a tile, from the room ther
 - `settle` does one picture. It fills its place when at most 10% of the width or 16% of the height falls off. Otherwise all of it is
   there, and the name goes in the room beside or under it, on a very blurred copy of the picture: a canvas of 3 by 2 pixels, drawn once
   a second.
+- `arrows` puts the arrows to other cameras at the ends of the tile, next to the middle of a 16:9 picture. They don't move with what a
+  camera sends, so a few presses in a row all land. They're 44 pixels or more, less in a narrow tile, and gone below 32. They're next to
+  the tile's button and not in it, for screen readers and so a press never opens the full page.
 
 `npm run sizes` has no camera, so give it a `data.mjs` that also stands in for `RTCPeerConnection` and for the video.
 

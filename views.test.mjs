@@ -1,9 +1,29 @@
-// Checks how pictures are laid out. The rest of the views needs a browser. Run it with: node --test
+// Checks how pictures are laid out, and swiping. The rest of the views needs a browser. Run it with: node --test
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { arrange, howMany, pause, settle, spread } from "./views.js";
+import { arrange, arrows, howMany, pause, settle, spread, swipes } from "./views.js";
 
 const WIDE = 16 / 9;
+
+test("a swipe goes both ways, also when it ends outside the tile", () => {
+  const screen = new EventTarget(), tile = Object.assign(new EventTarget(), { isConnected: true }), said = [];
+  for (const what of ["addEventListener", "removeEventListener"]) globalThis[what] = screen[what].bind(screen);
+  const send = (to, type, x = 0, y = 0, pointerId = 1) => to.dispatchEvent(Object.assign(new Event(type), { clientX: x, clientY: y, pointerId, isPrimary: pointerId === 1 }));
+  /** Lets go on the window, which is all that hears of it when it's outside the tile. */
+  const move = (x, y, end = "pointerup") => { said.length = 0; send(tile, "pointerdown", 100, 100); send(screen, end, 100 + x, 100 + y); return said.join(); };
+  swipes(tile, { swipe: (step) => said.push(step), tap: () => said.push("tap") });
+  send(tile, "click");
+  assert.equal(said.join(), "tap");
+  assert.deepEqual([move(-80, 0), move(80, 0), move(900, 20), move(-900, 20)], ["1", "-1", "-1", "1"]);
+  send(tile, "click");
+  assert.equal(said.join(), "1"); // the click that comes with a swipe isn't a tap
+  assert.deepEqual([move(20, 0), move(40, 80), move(80, 0, "pointercancel")], ["", "", ""]);
+  send(screen, "pointerup", 300, 100);
+  assert.equal(said.join(), ""); // nothing is left of the one that was taken away
+  send(tile, "pointerdown", 100, 100); send(tile, "pointerdown", 200, 100, 2); send(screen, "pointerup", 300, 100, 2); send(screen, "pointerup", 300, 100);
+  assert.equal(said.join(), ""); // two fingers
+  for (const what of ["addEventListener", "removeEventListener"]) delete globalThis[what];
+});
 
 test("uses the screen well, tall and wide", () => {
   const cols = (n, w, h) => arrange(n, w, h, 10, WIDE, WIDE).cols;
@@ -42,6 +62,21 @@ test("a picture and its name fit in a tile of any size", () => {
     // Two lines for the name, one for Live and one for the dots; or everything on one line.
     assert.ok(size >= 0.56 * EM && size * (how === "stack" ? 3.8 : 1.4) <= label[3] + 1, `${what}: ${size} in ${label[3]}`);
   }
+});
+
+test("the arrows are large enough to press, and leave most of the picture free", () => {
+  for (const em of [EM, 13, 48]) for (let c = 3; c <= 21; c++) for (let r = 2; r <= 12; r++) {
+    // A phone's cells are 32 pixels, and its letters at least 13.
+    const cell = em === 13 ? 32 : em / 0.3, w = (c - 0.14) * cell, h = (r - 0.14) * cell, at = arrows(w, h, em), what = `${c}x${r}, ${em}`;
+    if (!at) { assert.ok(w < 160 || h < 80, `${what}: there was room`); continue; }
+    const { size, middle } = at, [x, y, pw, ph] = settle(w, h, WIDE, em).picture;
+    assert.ok(size >= 32 && middle - size / 2 >= 0 && middle + size / 2 <= h, what);
+    assert.ok(2 * size <= w * 0.4 + 0.01 && middle > y && middle < y + ph, `${what}: next to the middle of the picture`);
+    const { how, label } = settle(w, h, WIDE, em, 60, size);
+    if (how === "stack" && x + pw <= label[0] + 0.01 && label[1] === 0) assert.ok(label[0] + label[2] <= w - size + 0.01 && label[2] > 3 * em, `${what}: the name isn't under an arrow`);
+  }
+  assert.equal(arrows(px(3), px(2), EM).size, 1.65 * EM); // the smallest tile on a wall
+  assert.equal(arrows(2.86 * 32, 1.86 * 32, 13), null); // and on a phone
 });
 
 test("hardly anything falls off at the sides, where the door may be", () => {

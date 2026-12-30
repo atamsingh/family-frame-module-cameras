@@ -371,7 +371,7 @@ const lookAround = () => setTimeout(() => { for (const f of feeds.values()) for 
 
 class Look {
   constructor({ page = false } = {}) {
-    Object.assign(this, { page, small: false, feed: null, next: null, onScreen: !sight, under: 0, unpainted: 0, painted: false, waiting: 0, blocked: false, said: null });
+    Object.assign(this, { page, small: false, arrow: 0, feed: null, next: null, onScreen: !sight, under: 0, unpainted: 0, painted: false, waiting: 0, blocked: false, said: null });
     const el = (this.el = document.createElement("div"));
     el.className = "look";
     el.look = this;
@@ -547,7 +547,7 @@ class Look {
       this.video.style.objectFit = cut(w, h, this.aspect) <= 0.02 ? "cover" : "contain";
     } else {
       const em = parseFloat(getComputedStyle(this.el).fontSize) || 16;
-      this.how = fitIn(this.el, settle(w, h, this.aspect || WIDE, em, this.name.textContent.length), this.video, this.state === "live");
+      this.how = fitIn(this.el, settle(w, h, this.aspect || WIDE, em, this.name.textContent.length, this.arrow), this.video, this.state === "live");
       const small = w < 11 * em || h < 5.5 * em;
       if (small !== this.small) { this.small = small; this.el.classList.toggle("small", small); this.changed(); }
     }
@@ -581,13 +581,13 @@ const between = (least, x, most) => Math.max(least, Math.min(x, most));
  * Where a picture and its name go in a place of w by h, as [left, top, width, height]. It fills the place when little falls off.
  * Otherwise all of it is there, and the name goes in the room that leaves: in a "line" under it, or in a "stack" under or
  * next to it. With too little room for that, the name goes "on" it. `size` is how large the letters are:
- * smaller for a long name, which gets two lines.
+ * smaller for a long name, which gets two lines. A name next to the picture leaves room for an arrow at the end of the tile.
  */
-export function settle(w, h, aspect, em, letters = 0) {
+export function settle(w, h, aspect, em, letters = 0, arrow = 0) {
   if (cut(w, h, aspect) <= (w / h < aspect ? OFF_SIDES : OFF_HEIGHT)) return { how: "fill", picture: [0, 0, w, h] };
   const pw = Math.min(w, h * aspect), ph = pw / aspect, side = w - pw, under = h - ph, less = letters > LONG ? 0.75 : 1;
-  if (side >= 5.5 * em && h >= 3.4 * em) {
-    const lw = side < 20 * em ? side : Math.max(16 * em, side * 0.4), x = (side - lw) / 2;
+  if (side >= Math.max(5.5 * em, 4.5 * em + arrow) && h >= 3.4 * em) {
+    const most = side < 20 * em ? side : Math.max(16 * em, side * 0.4), x = (side - most) / 2, lw = Math.min(most, side - x - arrow);
     return { how: "stack", picture: [x, 0, pw, h], label: [x + pw, 0, lw, h], size: between(0.75 * em, less * Math.min(lw * 0.15, h * 0.19), 3 * em) };
   }
   if (under >= 0.8 * em) {
@@ -600,6 +600,15 @@ export function settle(w, h, aspect, em, letters = 0) {
     };
   }
   return { how: "on", picture: [side / 2, under / 2, pw, ph] };
+}
+
+/**
+ * How large the arrows to other cameras are, and how far down their middle is. They're at the ends of the tile, where they stay
+ * whatever the camera sends, so pressing one a few times never misses. Null in a tile where they'd hide too much of the picture.
+ */
+export function arrows(w, h, em) {
+  const size = Math.min(Math.max(44, 1.65 * em), w * 0.2, h * 0.4), [, y, , ph] = settle(w, h, WIDE, em).picture;
+  return size < 32 ? null : { size, middle: y + ph / 2 };
 }
 
 /** Puts it there. While there's no live picture, the name is at the bottom and the rest is for what's the matter. */
@@ -665,6 +674,12 @@ const css = `
   button { cursor: pointer; }
   :focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }
   .tile { position: relative; width: 100%; height: 100%; overflow: hidden; cursor: pointer; touch-action: pan-y; user-select: none; -webkit-user-select: none; border-radius: inherit; }
+  .one { position: relative; width: 100%; height: 100%; touch-action: pan-y; user-select: none; -webkit-user-select: none; border-radius: inherit; }
+  .side { position: absolute; left: 0; width: var(--arrow); height: var(--arrow); translate: 0 -50%; padding: 0; border: 0; background: none; display: grid; place-content: center; border-radius: 50%; -webkit-tap-highlight-color: transparent; }
+  .side.next { left: auto; right: 0; }
+  .side svg { width: calc(var(--arrow) * .72); height: calc(var(--arrow) * .72); padding: 14%; border-radius: 50%; background: rgb(12 16 20 / .5); fill: none; stroke: #fff; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; opacity: .85; transition: opacity .15s, background .15s; }
+  .side:active svg, .side:focus-visible svg { background: rgb(12 16 20 / .75); opacity: 1; }
+  @media (hover: hover) { .side svg { opacity: .55; } .one:hover .side svg { opacity: .9; } .one .side:hover svg { background: rgb(12 16 20 / .75); opacity: 1; } }
   .grid { width: 100%; height: 100%; min-height: 0; display: flex; flex-wrap: wrap; place-content: center; overflow: hidden; }
   .look { position: relative; flex: none; overflow: hidden; background: color-mix(in srgb, var(--ink) 9%, transparent); color: var(--ink); }
   .tile .grid { position: relative; display: block; }
@@ -679,7 +694,7 @@ const css = `
   .look[data-state="still"] video { visibility: visible; opacity: .3; filter: grayscale(1); }
   .say { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; padding: .5em .8em 1.8em; line-height: 1.3; text-wrap: balance; }
   .small .say { padding: .2em .3em 1.5em; }
-  .tile .say { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .5em; padding: .4em .6em calc(clamp(.56em, min(11cqh, 6.5cqw), 1.4em) * 1.6); font-size: clamp(.6em, min(5.5cqw, 9cqh), 2em); }
+  .tile .say { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .5em; padding: .4em calc(.6em + var(--arrow, 0px)) calc(clamp(.56em, min(11cqh, 6.5cqw), 1.4em) * 1.6); font-size: clamp(.6em, min(5.5cqw, 9cqh), 2em); }
   .tile .small .say { gap: .2em; font-size: clamp(.56em, min(10cqw, 12cqh), 1em); }
   .sign { flex: none; width: min(22cqh, 26cqw); height: min(22cqh, 26cqw); fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; opacity: .35; }
   .look[data-state="live"] .say { display: none !important; }
@@ -788,23 +803,38 @@ const ICONS = {
 const icon = (name) => `<svg${name === "camera" ? ' class="sign"' : ""} viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
 /** The name of a camera, and whether it's live. */
 const LABEL = '<div class="foot"><div class="label"><i></i><b></b><em>Live</em></div></div>';
+const ARROWS = `<button class="side prev" aria-label="Previous camera" hidden>${icon("back")}</button><button class="side next" aria-label="Next camera" hidden>${icon("next")}</button>`;
+/** Puts the arrows in a tile of w by h, or hides them. Gives their size, which is 0 without them. */
+function putArrows(host, many, w, h, em) {
+  const at = many ? arrows(w, h, em) : null;
+  if (at) host.style.setProperty("--arrow", `${at.size}px`); else host.style.removeProperty("--arrow");
+  for (const b of host.querySelectorAll(".side")) { b.hidden = !at; if (at) b.style.top = `${at.middle}px`; }
+  return at?.size ?? 0;
+}
 /** One message for the whole tile. */
 const WHOLE = `<div class="whole" hidden><div class="words">${icon("camera")}<div><b></b><span></span></div></div></div>`;
 
 /** Sideways goes to another camera, anything else is a tap. */
-function swipes(el, { swipe, tap }) {
+export function swipes(el, { swipe, tap }) {
   let from = null, swiped = 0;
-  el.addEventListener("pointerdown", (e) => { from = e.isPrimary ? { x: e.clientX, y: e.clientY } : null; });
-  el.addEventListener("pointercancel", () => { from = null; });
-  el.addEventListener("pointerup", (e) => {
-    if (!from) return;
-    const x = e.clientX - from.x, y = e.clientY - from.y;
+  const ends = ["pointerup", "pointercancel"];
+  const end = (e) => {
+    if (from && e.pointerId !== from.id) return;
+    for (const what of ends) removeEventListener(what, end);
+    const start = from;
     from = null;
+    if (!start || e.type === "pointercancel" || !el.isConnected) return;
+    const x = e.clientX - start.x, y = e.clientY - start.y;
     if (Math.abs(x) < 30 || Math.abs(x) < Math.abs(y) * 1.2) return;
     swiped = now();
     swipe(x < 0 ? 1 : -1);
+  };
+  el.addEventListener("pointerdown", (e) => {
+    from = e.isPrimary ? { id: e.pointerId, x: e.clientX, y: e.clientY } : null;
+    // Not on the element: a mouse that lets go outside it only tells the window.
+    for (const what of ends) addEventListener(what, end);
   });
-  el.addEventListener("click", (e) => { if (now() - swiped > 400) tap(e.target.closest?.(".look")?.look); });
+  el.addEventListener("click", (e) => { if (now() - swiped > 400) tap(e.target.closest?.(".look")?.look, e); });
 }
 
 const NO_HELPER = ["The camera helper isn't connected", "Is the computer it runs on switched on?"];
@@ -823,8 +853,8 @@ const lastShown = new Map();
 const beside = (list, id, step) => list[(Math.max(0, list.findIndex((c) => c.id === id)) + step + list.length) % list.length];
 
 function mountOne(el, frame) {
-  el.innerHTML = `<style>${css}</style><div class="tile" role="button" tabindex="0">${WHOLE}</div>`;
-  const tile = el.querySelector(".tile"), whole = el.querySelector(".whole"), words = whole.querySelectorAll("b, span");
+  el.innerHTML = `<style>${css}</style><div class="one"><div class="tile" role="button" tabindex="0">${WHOLE}</div>${ARROWS}</div>`;
+  const all = el.querySelector(".one"), tile = el.querySelector(".tile"), whole = el.querySelector(".whole"), words = whole.querySelectorAll("b, span");
   const dots = Object.assign(document.createElement("div"), { className: "dots" }), most = Math.max(4, Math.min(8, frame.cols - 1));
   const chosen = frame.settings.camera?.value, picked = chosen && chosen !== "all" ? chosen : null;
   const box = el.getBoundingClientRect(), place = `${frame.size} ${Math.round(box.x)} ${Math.round(box.y)}`;
@@ -837,10 +867,11 @@ function mountOne(el, frame) {
     draw();
   };
   const open = () => { look?.play(); frame.openFull(); };
-  swipes(tile, { swipe: go, tap: open });
-  tile.addEventListener("keydown", (e) => {
+  // The arrows are next to the tile, not in it, so a press on one is never also a press on the picture.
+  swipes(all, { swipe: go, tap: (_, e) => { const side = e.target.closest?.(".side"); if (side) go(side.matches(".next") ? 1 : -1); else open(); } });
+  all.addEventListener("keydown", (e) => {
     if (e.key === "ArrowRight" || e.key === "ArrowLeft") go(e.key === "ArrowRight" ? 1 : -1);
-    else if (e.key === "Enter" || e.key === " ") open();
+    else if (e.target === tile && (e.key === "Enter" || e.key === " ")) open();
     else return;
     e.preventDefault();
   });
@@ -852,11 +883,13 @@ function mountOne(el, frame) {
     // When the one on show was taken away, its neighbour takes its place.
     const camera = problem ? null : (list.find((c) => c.id === (picked ?? lastShown.get(place) ?? look?.camera.id)) ?? list[Math.min(index, list.length - 1)]);
     const many = !!camera && !picked && list.length > 1;
+    const arrow = putArrows(all, many, all.clientWidth, all.clientHeight, parseFloat(getComputedStyle(tile).fontSize) || 16);
     whole.hidden = !problem;
     if (problem) problem.forEach((text, i) => { words[i].textContent = text; });
     if (!camera) { look?.done(); look = null; tile.setAttribute("aria-label", "Cameras"); return; }
     if (!look) { look = new Look(); tile.append(look.el); look.el.querySelector(".foot").append(dots); }
     index = list.indexOf(camera);
+    if (look.arrow !== arrow) { look.arrow = arrow; look.fit(); }
     look.point(camera);
     tile.setAttribute("aria-label", `${camera.name}. Opens all cameras`);
     dots.hidden = !many;
@@ -1333,7 +1366,7 @@ function mountExample(el, frame) {
   const page = frame.view === "page", one = frame.view === "one", em = 0.3 * frame.cell;
   el.innerHTML = `<style>${css}</style>` + (page
     ? `<div class="page"><div class="top"><button class="back">${icon("back")}Back</button><h1>Cameras</h1><button class="round quiet" aria-label="Set up cameras">${icon("setup")}</button></div><div class="body"><div class="grid"></div></div></div>`
-    : '<div class="tile"><div class="grid"></div></div>');
+    : `<div class="one"><div class="tile"><div class="grid"></div></div>${one ? ARROWS : ""}</div>`);
   const grid = el.querySelector(".grid");
   const looks = SCENES.slice(0, one ? 1 : 4).map(([name, drawing]) => {
     const look = document.createElement("div");
@@ -1355,9 +1388,12 @@ function mountExample(el, frame) {
         Object.assign(l.style, { width: `${cell.w}px`, height: `${cell.h}px`, ...rowEnds(i, looks.length, cell, w, g) });
         l.classList.toggle("small", cell.w < 13 * em || cell.h < 6 * em);
       });
-    } else spread(looks.length, w, h, g).forEach(([x, y, lw, lh], i) => {
+      return;
+    }
+    const arrow = putArrows(el.querySelector(".one"), one, w, h, em);
+    spread(looks.length, w, h, g).forEach(([x, y, lw, lh], i) => {
       Object.assign(looks[i].style, { left: `${x}px`, top: `${y}px`, width: `${lw}px`, height: `${lh}px` });
-      fitIn(looks[i], settle(lw, lh, WIDE, em), looks[i].querySelector("svg:not(.glow)"), true);
+      fitIn(looks[i], settle(lw, lh, WIDE, em, 0, arrow), looks[i].querySelector("svg:not(.glow)"), true);
     });
   };
   lay();

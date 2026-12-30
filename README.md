@@ -4,7 +4,8 @@ Your cameras at home on your wall, live, day and night. For any camera with an R
 
 ![The full page, by day and at night](docs/page.png)
 
-- **One camera** on a tile: swipe for the next, or always show the same one. Or **all of them** on one tile.
+- **One camera** on a tile: go to the next or the one before with the arrows or a swipe, or always show the same one. Or
+  **all of them** on one tile. A very small tile, like on a phone, has no arrows. Swiping works there too.
 - **Any size**, from a small tile to the whole wall. In a tile of another shape than the picture you still see all of it, apart from a
   sliver at most, and the camera's name goes next to it or under it.
 - **A full page** with every camera. Tap one to see it large.
