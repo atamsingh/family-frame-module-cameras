@@ -5,7 +5,7 @@ How to set it up and use it is in [the README](README.md).
 | | |
 |---|---|
 | `views.js` | The tiles, the full page and setting up. All views on a screen share one set of WebRTC connections |
-| `server.js` | Keeps the list of names, passes offers and changes to the helper, and answers back |
+| `server.js` | Keeps the list of names, passes offers and changes to the helper, and answers back. Also what assistants can do |
 | `helper/` | A Node program with [go2rtc](https://github.com/AlexxIT/go2rtc), which does RTSP and WebRTC, in an unprivileged container |
 
 `node --test` runs the tests here, and also in `helper`. Pictures come from `npm run pictures -- ../family-frame-module-cameras`
@@ -15,14 +15,39 @@ in the frame's repo.
 
 | `do` | With | Answer |
 |---|---|---|
-| `cameras` | | `{ cameras: [{ id, name, large, rev }] }`. The helper also says this by itself on connecting, and after an import |
+| `cameras` | | `{ cameras: [{ id, name, large, rev }], can: ["still"] }`. The helper also says this by itself on connecting, and after an import |
 | `watch` | `camera`, `large`, `offer` | `{ answer }`, or `{ no: "address" }`, `"path"`, `"password"`, `"camera"`, `"gone"` |
+| `still` | `camera` | `{ picture, age }`: a JPEG as base64, and how many milliseconds ago it was. Or `{ no }` as for `watch`, or `"slow"` |
 | `add` | `name`, `link`, `larger` | `{ cameras, id }`, or `{ no: "name" }`, `"link"`, `"larger"`, `"twice"`, `"many"`, `"disk"` |
 | `change` | `camera`, and what's new: `name`, `link`, `larger` (`null` takes it away) | The same |
 | `order` | `ids` | `{ cameras }` |
 | `remove` | `camera` | `{ cameras }` |
 
 `rev` goes up when a link changes, so screens know to connect again. A new name doesn't interrupt anything.
+
+`can` is what a helper knows that older ones don't. A helper from before 1.1.0 leaves it out, and then nobody asks it for a still. Older
+modules ignore it. Add to it when you add a message.
+
+## What assistants can do
+
+| Action | |
+|---|---|
+| `list` | The names of the cameras, whether the helper is connected, and whether stills can be taken |
+| `look` | A still from now, from at most 6 cameras by name. `private`, so it's off until someone ticks it for a key |
+
+- **How a still is made:** go2rtc's `frame.mp4` gives the next whole picture as the camera sends it, H.264 or H.265, over the connection
+  that's there if someone's watching. ffmpeg turns that into a JPEG. It gets the video on its standard input and gives the picture on its
+  standard output, so there's no file, and no link among its arguments.
+- **How big:** at most 120 kB, so 160 kB as base64. A message to the frame can be 256 kB, and one answer to an assistant about 1 MB, which
+  is six of these. The longest side is 1280, and it gets squeezed more, then smaller, until it fits. The first try nearly always does.
+- **The larger picture** is used when a camera has one. If it doesn't come within 9 seconds, the usual one is tried. After 20 seconds it
+  gives up.
+- **How long:** well under a second for a camera nobody's watching, because most start with a whole picture. If someone is, it waits for
+  the camera's next one: the keyframe interval at most.
+- **When it was** is worked out from `age` with the frame's clock, because the one at home may be wrong.
+- **Two people at once** share a still, for 5 seconds. After that it's gone. The limits, 6 a minute for each camera and 60 an hour
+  together, are in `server.js`.
+- **The log** has nothing about stills, also not when one fails: the assistant hears why.
 
 ## The camera file
 

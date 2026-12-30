@@ -10,6 +10,8 @@ import { fileURLToPath } from "node:url";
 
 const VIDEO_PORT = 8555, MOST = 32, LONGEST_LINK = 500, LONGEST_NAME = 60;
 const HOME = "/tmp/helper", DOOR = `${HOME}/import.sock`;
+/** A still in letters has to fit in a message to the frame, which can be 256 kB. And six of them in one answer to an assistant, about 1 MB. */
+const MOST_BYTES = 120_000;
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** Text for the log, without anybody's camera links or codes in it: from the :// on, nothing is left of a word. */
@@ -250,6 +252,61 @@ const introduce = async (relay, src, offer) => {
   }
 };
 
+// ---- Stills, for someone who asks what a camera sees -------------------------------------------------------------
+
+/** The longest side and how much is squeezed out of it, best first. The first that's small enough goes. */
+const SIZES = [[1280, 4], [1280, 8], [1280, 14], [960, 12], [640, 12], [640, 31]];
+
+/** One picture out of a moment of video, as a JPEG. ffmpeg gets the video from us, so it never sees a link and nothing is on disk. */
+export const toJpeg = (video, [side, squeeze], signal) => new Promise((ok, fail) => {
+  const scale = `scale=w='min(${side},iw)':h='min(${side},ih)':force_original_aspect_ratio=decrease:force_divisible_by=2`;
+  const ffmpeg = spawn("ffmpeg", ["-v", "quiet", "-i", "pipe:0", "-map", "0:v:0", "-frames:v", "1", "-vf", scale, "-map_metadata", "-1", "-c:v", "mjpeg", "-q:v", String(squeeze), "-f", "image2pipe", "pipe:1"], { stdio: ["pipe", "pipe", "ignore"], signal, killSignal: "SIGKILL" });
+  const parts = [];
+  ffmpeg.stdout.on("data", (d) => parts.push(d));
+  ffmpeg.on("error", fail);
+  ffmpeg.on("close", (code) => { const jpeg = Buffer.concat(parts); code === 0 && jpeg.length ? ok(jpeg) : fail(new Error("no picture")); });
+  ffmpeg.stdin.on("error", () => {}); // it stopped reading: "close" says how it went
+  ffmpeg.stdin.end(video);
+});
+
+/** The next whole picture of a stream, as the camera sends it: H.264 or H.265. */
+async function nextPicture(relay, src, signal) {
+  try {
+    const r = await fetch(`${relay.url}/api/frame.mp4?src=${src}`, { signal });
+    if (!r.ok) {
+      const said = await r.text();
+      return { no: /can't get frame/i.test(said) ? "slow" : reasonFrom(said) }; // its own words after 15 seconds of nothing
+    }
+    return { video: Buffer.from(await r.arrayBuffer()), at: Date.now() };
+  } catch {
+    return { no: signal.aborted ? "slow" : "camera" };
+  }
+}
+
+let squeezing = Promise.resolve();
+/** A still from now, the larger one if the camera has it. `age` is how many milliseconds ago it was, because the clock here may be wrong. */
+export async function still(camera, relay, { jpeg = toJpeg, seconds = 20 } = {}) {
+  const limit = AbortSignal.timeout(seconds * 1000);
+  let found;
+  for (const large of camera.links.length > 1 ? [true, false] : [false]) {
+    found = await nextPicture(relay, streamName(camera, large), large ? AbortSignal.any([limit, AbortSignal.timeout(seconds * 1000 * 0.45)]) : limit);
+    if (found.video) break;
+  }
+  if (!found.video) return { no: found.no };
+  // One at a time: each is quick, and together they'd be a lot for a small computer.
+  const mine = squeezing.then(async () => {
+    try {
+      for (const size of SIZES) {
+        const picture = await jpeg(found.video, size, limit);
+        if (picture.length <= MOST_BYTES) return { picture: picture.toString("base64"), age: Date.now() - found.at };
+      }
+    } catch { /* Not a picture after all, or it took too long. */ }
+    return { no: limit.aborted ? "slow" : "camera" };
+  });
+  squeezing = mine.then(() => {}); // without the picture, or it would stay here until the next one
+  return mine;
+}
+
 /** What each camera's trouble was, so the log has it once and not every half a minute. */
 const troubles = new Map();
 function trouble(which, name, text, log) {
@@ -258,9 +315,18 @@ function trouble(which, name, text, log) {
   else if (troubles.delete(which)) log.log(`${hide(name)}: works again`);
 }
 
-/** Answers one question from the frame. `book` has the cameras. */
-export async function answer(ask, book, relay, log = console) {
-  if (ask?.do === "cameras") return { cameras: listOf(book.cameras) };
+/** What the frame hears when we connect. `can` is what an older helper can't do yet. */
+export const hello = (cameras) => ({ cameras: listOf(cameras), can: ["still"] });
+
+/** Answers one question from the frame. `book` has the cameras, and `options` are for `still`. */
+export async function answer(ask, book, relay, log = console, options) {
+  if (ask?.do === "cameras") return hello(book.cameras);
+  if (ask?.do === "still") {
+    const camera = book.cameras.find((c) => c.id === ask.camera);
+    if (!camera) return { no: "gone" };
+    await relay.ready();
+    return still(camera, relay, options); // and nothing about it in the log
+  }
   if (ask?.do === "watch") {
     const camera = book.cameras.find((c) => c.id === ask.camera);
     if (!camera) return { no: "gone" };
@@ -335,7 +401,7 @@ async function main() {
     const mine = (child = spawn("go2rtc", ["-config", JSON.stringify(relayConfig(settings.address))], { stdio: ["ignore", "pipe", "pipe"] }));
     // Line by line: half a link wouldn't look like one.
     // And without what it says about each try: we say that ourselves, once.
-    for (const out of [mine.stdout, mine.stderr]) createInterface({ input: out }).on("line", (line) => { if (!/\bstream=|\/(webrtc|streams)\//.test(line)) console.log(hide(line).slice(0, 300)); });
+    for (const out of [mine.stdout, mine.stderr]) createInterface({ input: out }).on("line", (line) => { if (!/\bstream=|\/(webrtc|streams|mp4)\//.test(line)) console.log(hide(line).slice(0, 300)); });
     mine.on("error", (e) => console.error("go2rtc didn't start:", e.message));
     mine.on("exit", () => {
       if (child !== mine || stopping) return;
@@ -370,7 +436,7 @@ async function main() {
     say = null;
     if (!settings.frame) return;
     if (settings.frame.startsWith("http:")) console.error("Your frame's address starts with http, so others on your network could read along, also when you add a camera. Use https if you can.");
-    void talk(settings, (ask) => answer(ask, book, relay), conversation.signal, { hello: (tell) => { say = tell; return tell({ cameras: listOf(book.cameras) }); } });
+    void talk(settings, (ask) => answer(ask, book, relay), conversation.signal, { hello: (tell) => { say = tell; return tell(hello(book.cameras)); } });
   };
 
   // For importing: only from inside this container, as a file that only this program's user can open.
@@ -381,7 +447,7 @@ async function main() {
     const done = importCameras(book, body);
     await relay.set(book.cameras).catch(() => {});
     names();
-    await say?.({ cameras: listOf(book.cameras) }).catch(() => {});
+    await say?.(hello(book.cameras)).catch(() => {});
     res.writeHead(done.ok ? 200 : 400).end(done.text);
   }).listen(DOOR);
 

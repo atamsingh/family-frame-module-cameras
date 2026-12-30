@@ -1,5 +1,6 @@
 // Checks the server half without a frame. Run it with: node --test
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import start, { listFrom } from "./server.js";
 
@@ -20,13 +21,14 @@ async function open(kept = new Map()) {
       put: async (key, value) => (seen.writes++, void kept.set(key, copy(value))),
     },
     refresh: () => seen.refreshed++,
+    timezone: () => "Asia/Kolkata",
     helper: (id) => (assert.equal(id, "home"), helper),
   });
   const call = async (path, body) => {
     const r = await server.fetch(new Request(`http://frame/${path}`, body && { method: "POST", body: JSON.stringify(body) }));
     return { status: r.status, body: await r.json() };
   };
-  return { call, kept, seen, helper, say: (body) => hear(body) };
+  return { call, kept, seen, helper, actions: server.actions, stop: server.stop, say: (body) => hear(body) };
 }
 
 test("takes a list only in the right shape, and only what a screen needs", () => {
@@ -135,4 +137,147 @@ test("offers the cameras for a tile's setting", async () => {
   assert.deepEqual((await m.call("cameras?q=")).body.map((c) => c.value), ["all", "f1", "g1"]);
   assert.deepEqual((await m.call("cameras?q=GARD")).body, [{ value: "g1", label: "Garden" }]);
   assert.equal((await m.call("nothing")).status, 404);
+});
+
+// ---- Assistants ----
+
+const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from("SECRETPICTURE".repeat(20))]).toString("base64");
+const NOW = Date.parse("2027-01-12T10:00:00Z"); // half past three in the afternoon in Kolkata
+/** With the cameras known, and a helper that takes stills. `only` counts what it was asked. */
+async function withStills(t, cameras = [FRONT, GARDEN], can = ["still"]) {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: NOW });
+  const m = await open();
+  m.helper.ask = async (body, options) => (m.seen.asked.push(body), assert.ok(!options || options.seconds < 50), { picture: JPEG, age: 2000 });
+  await m.say({ cameras, can });
+  return m;
+}
+const says = (action) => action.then(() => assert.fail("it should have said no"), (e) => e.message);
+
+test("module.json has the actions that the server half has, and pictures are off until someone ticks them", async () => {
+  const { actions } = JSON.parse(readFileSync(new URL("module.json", import.meta.url), "utf8")), m = await open();
+  assert.deepEqual(actions.map((a) => a.id), Object.keys(m.actions));
+  assert.deepEqual(actions.map((a) => [a.kind, a.private]), [["look", undefined], ["look", true]]);
+  for (const a of actions) assert.ok(a.description.length <= 1000 && a.title.length <= 60);
+});
+
+test("says which cameras there are, and whether pictures can be taken", async (t) => {
+  const m = await withStills(t);
+  assert.deepEqual(await m.actions.list({}), { cameras: ["Front door", "Garden"], helper: "connected", pictures: "can be taken" });
+  m.helper.connected = false;
+  const away = await m.actions.list({});
+  assert.deepEqual([away.cameras, away.helper], [["Front door", "Garden"], "not connected"]);
+  assert.match(away.pictures, /isn't connected/);
+  const none = await open();
+  await none.say({ cameras: [], can: ["still"] });
+  assert.match((await none.actions.list({})).pictures, /no cameras yet/);
+  assert.match(await says(none.actions.look({})), /no cameras yet/);
+});
+
+test("takes a picture, with the camera's name and when it was, in the family's time zone", async (t) => {
+  const m = await withStills(t);
+  const one = await m.actions.look({ cameras: ["front DOOR "] });
+  assert.equal(one.text, "Front door, taken Tuesday, 12 January 2027 at 15:29:58 (Asia/Kolkata).");
+  assert.deepEqual(one.pictures, [{ type: "image/jpeg", data: JPEG }]);
+  assert.deepEqual(m.seen.asked, [{ do: "still", camera: "f1" }]);
+
+  m.helper.ask = async ({ camera }) => (camera === "g1" ? { no: "address" } : assert.fail("that one was just taken"));
+  const two = await m.actions.look({ cameras: ["Front door", "gard", "Garden"] });
+  assert.equal(two.text, "Front door, taken Tuesday, 12 January 2027 at 15:29:58 (Asia/Kolkata).\nNo picture from Garden: nothing answers at its address. It may be off.");
+  assert.equal(two.pictures.length, 1);
+});
+
+test("knows which camera someone means, or says which there are", async (t) => {
+  const m = await withStills(t, [FRONT, GARDEN, { ...GARDEN, id: "g2", name: "Garden shed" }]);
+  for (const cameras of [undefined, []]) assert.match(await says(m.actions.look({ cameras })), /^Say which camera\. The cameras are: Front door, Garden, Garden shed\.$/);
+  assert.match(await says(m.actions.look({ cameras: ["Front door", "rtsp://h/secret"] })), /^There's no camera with that name\. The cameras are/);
+  assert.match(await says(m.actions.look({ cameras: ["gar"] })), /^More than one/);
+  assert.match(await says(m.actions.look({ cameras: [" "] })), /^There's no camera/);
+  assert.equal(m.seen.asked.length, 0);
+  assert.match((await m.actions.look({ cameras: ["garden"] })).text, /^Garden, /); // the whole name wins
+  await m.say({ cameras: [FRONT], can: ["still"] });
+  assert.match((await m.actions.look({})).text, /^Front door, /); // there's only one
+});
+
+test("two who ask at once get the same picture, and it's gone after a few seconds", async (t) => {
+  const m = await withStills(t);
+  const look = () => m.actions.look({ cameras: ["Garden"] });
+  const [a, b] = await Promise.all([look(), look()]);
+  assert.deepEqual(a, b);
+  t.mock.timers.tick(4900);
+  assert.equal((await look()).text, a.text); // also when it was taken
+  assert.equal(m.seen.asked.length, 1);
+  t.mock.timers.tick(200);
+  assert.notEqual((await look()).text, a.text);
+  assert.equal(m.seen.asked.length, 2);
+  // Another link: that's another picture.
+  await m.say({ cameras: [{ ...GARDEN, rev: 2 }], can: ["still"] });
+  await look();
+  assert.equal(m.seen.asked.length, 3);
+  m.stop();
+});
+
+test("isn't a video", async (t) => {
+  const cameras = Array.from({ length: 12 }, (_, i) => ({ id: `c${i}`, name: `Camera ${i}`, large: false, rev: 1 }));
+  const m = await withStills(t, cameras);
+  const look = async (i) => { t.mock.timers.tick(5001); return m.actions.look({ cameras: [`Camera ${i}`] }); };
+  for (let i = 0; i < 6; i++) await look(0);
+  assert.match(await says(look(0)), /^No picture from Camera 0: that's enough pictures for now.* Ask again in \d+ seconds\.$/);
+  await look(1); // another camera is fine
+  t.mock.timers.tick(60_000);
+  await look(0);
+  for (let n = 8; n < 60; n++) await look(n % 12);
+  assert.match(await says(look(3)), /Ask again in \d+ minutes/);
+  assert.equal(m.seen.asked.length, 60);
+  t.mock.timers.tick(3600_000);
+  await look(3);
+});
+
+test("an older helper: says that it needs an update, and never asks it for a picture", async (t) => {
+  for (const said of [{ cameras: [FRONT] }, { cameras: [FRONT], can: ["other"] }, { cameras: [FRONT], can: "still" }]) {
+    const m = await withStills(t);
+    await m.say(said);
+    assert.match(await says(m.actions.look({})), /helper at home needs an update/);
+    assert.match((await m.actions.list({})).pictures, /needs an update/);
+    assert.equal(m.seen.asked.length, 0);
+    await m.say({ ...said, can: ["still"] }); // someone updated it
+    assert.equal((await m.actions.look({})).pictures.length, 1);
+    t.mock.timers.reset();
+  }
+  // Only the module was updated, so the helper hasn't said anything to this one yet.
+  for (const [can, wanted] of [[undefined, /needs an update/], [["still"], null]]) {
+    const m = await open(new Map([["cameras", [FRONT]]]));
+    m.helper.ask = async (body) => (m.seen.asked.push(body.do), body.do === "cameras" ? { cameras: [FRONT], can } : { picture: JPEG });
+    if (wanted) assert.match(await says(m.actions.look({})), wanted);
+    else assert.equal((await m.actions.look({})).pictures.length, 1);
+    assert.deepEqual(m.seen.asked, wanted ? ["cameras"] : ["cameras", "still"]);
+    m.stop();
+  }
+});
+
+test("says why there's no picture, without anything of a link, and tries again next time", async (t) => {
+  const m = await withStills(t), look = () => says(m.actions.look({ cameras: ["Garden"] }));
+  const logged = [], real = { log: console.log, error: console.error };
+  console.log = console.error = (...what) => logged.push(what.join(" "));
+  try {
+    for (const [said, words] of [[{ no: "password" }, /password/], [{ no: "slow" }, /in time/], [{ no: "rtsp://h/secret" }, /isn't sending a picture/], [{ no: "toString" }, /isn't sending a picture/], [null, /isn't sending/], [{ picture: "rtsp://h/secret" }, /isn't sending/]]) {
+      m.helper.ask = async () => said;
+      const why = await look();
+      assert.match(why, words);
+      assert.ok(!why.includes("secret"));
+      t.mock.timers.tick(61_000);
+    }
+    m.helper.ask = async () => { throw new Error("no answer for rtsp://h/secret"); };
+    assert.match(await look(), /in time/);
+    m.helper.ask = async () => { m.helper.connected = false; throw new Error("It went away."); };
+    assert.match(await look(), /stopped answering/);
+    assert.match(await look(), /helper at home isn't connected/);
+    m.helper.connected = true;
+    m.helper.ask = async () => ({ picture: JPEG });
+    await m.actions.look({ cameras: ["Garden"] });
+  } finally {
+    Object.assign(console, real);
+  }
+  assert.ok(!JSON.stringify([...m.kept]).includes(JPEG.slice(0, 40)) && !JSON.stringify([...m.kept]).includes("secret"));
+  assert.deepEqual(logged, []);
+  assert.equal(m.seen.writes, 1); // the names, once
 });

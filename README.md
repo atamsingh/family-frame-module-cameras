@@ -20,7 +20,7 @@ camera  →  helper, on a computer at home  →  your wall
 ```
 
 The video goes straight from the helper to the screen. It never passes through your frame's server, so it only plays on screens
-that are at home too.
+that are at home too. The one exception is a picture you [ask an assistant](#ask-an-assistant) for.
 
 ## Where do I run the helper?
 
@@ -75,6 +75,25 @@ use the smaller one as the link, and the bigger one as the larger picture.
 For example, in **UniFi Protect**: open the camera's settings, then Advanced, and turn on RTSP for the qualities you want. Each gets a
 link like `rtsps://192.168.1.1:7441/AbCdEfGh?enableSrtp`. Paste all of it. Menus move between versions, so look for "RTSP".
 
+## Ask an assistant
+
+If an assistant is connected to your frame, it can look for you. Ask things like:
+
+- "Is there a package at the front door?"
+- "Is the car in the driveway?"
+- "Is the garden gate open?"
+
+It takes a picture at that moment, looks at it, and tells you what it sees and when the picture was taken.
+
+**It's off until you allow it.** On your frame, open Settings, Assistants, and tick "Take a picture with a camera and look at it" for the
+assistant that may. The others can't. If your helper is from before version 1.1.0, [update it](#update-it) first.
+
+**The picture leaves your home.** It goes through your frame to the company that runs the assistant, and their rules say what happens to
+it there. Your frame and the helper don't save it, and take one only when somebody asks.
+
+- An assistant can be wrong. A car in the driveway is only a hint that someone's home, and it's told not to guess who a person is.
+- It's a picture now and then, not video: at most 6 a minute from one camera, and 60 an hour together.
+
 ## When something's wrong
 
 | It says | What to do |
@@ -89,6 +108,8 @@ link like `rtsps://192.168.1.1:7441/AbCdEfGh?enableSrtp`. Paste all of it. Menus
 | This screen can't play more cameras at once | Small screens can only play a few videos. Tap one to watch it, or put fewer on the wall |
 | This screen can't play this camera's video | Try the camera's other link, or set the camera to H.264 |
 | This browser can't show live video | It has no WebRTC. Use a newer browser |
+| An assistant says the helper needs an update | Follow [Update it](#update-it), both parts |
+| An assistant says it can't take pictures | Tick it for that assistant in Settings, Assistants. If it's ticked already, refresh the connection in the assistant's own settings, so it sees what's new |
 | Can't reach your frame | The screen has lost its connection. What's playing plays on |
 
 The helper's log also says what it can't use in `settings.txt`, by line.
@@ -107,6 +128,7 @@ yours to that if the computer is a small one. It also makes pictures appear fast
 | | |
 |---|---|
 | **The video** | From your camera to the helper, and from there straight to the screen, encrypted. Never through the frame's server |
+| **A picture an assistant asks for** | From the helper through your frame to the assistant, about 0.15 MB each. It's only in memory, for a few seconds, and never in a file, the database or a log |
 | **The links to your cameras** | Kept by the helper, on your own computer, in a file only it reads and writes. When you add or change one on a screen, it passes through your frame's server once, on its way to the helper. It isn't saved there, written to a log, sent back to a screen or shown again: afterwards you only see "Link saved" |
 | **The names** | Your frame keeps these, and which cameras have a larger picture |
 | **What the frame sends** | About 6 kB each time a picture starts, and close to nothing while it plays |
@@ -118,8 +140,23 @@ yours to that if the computer is a small one. It also makes pictures appear fast
 
 ## Update it
 
-When your frame says there's an update, press Update on the module's page. Then run the command from step 2 again in the same place, and
-press Enter at both questions. Your code and your cameras stay.
+There are two parts, in any order. Until you've done both, everything you had keeps working.
+
+**On your frame:** when it says there's an update, press Update on the module's page.
+
+**On the computer at home that runs the helper:** open Terminal in the same place as the first time (that's your home folder, unless you
+went somewhere else), paste the command from step 2 again and press Enter:
+
+```bash
+curl -fsSL https://github.com/atamsingh/family-frame-module-cameras/archive/refs/heads/main.tar.gz | tar xz && sh family-frame-module-cameras-main/helper/setup
+```
+
+Then press Enter at both questions, and wait for "Connected". The live video is away for a minute or so. Your code and your cameras stay.
+
+If it has no code to keep, you're in another folder. Make a new connection code and paste that. Your cameras are still there.
+
+Set it up by hand? Replace the files with the new ones, but keep `settings.txt`, and run `docker compose up -d --build` in the `helper`
+folder again.
 
 ## Remove it
 
