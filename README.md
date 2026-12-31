@@ -189,3 +189,7 @@ docker compose up -d --build
 ---
 
 Making something with this, or moving a list of cameras? See [DEVELOPERS.md](DEVELOPERS.md).
+
+## Licence
+
+[MIT](LICENSE).
