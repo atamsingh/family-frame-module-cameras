@@ -10,6 +10,8 @@ const ALL = { value: "all", label: "All of them, one at a time" };
 /** What the helper may say no with. Anything else it says stays here. */
 const NOES = new Set(["name", "link", "larger", "twice", "many", "gone", "disk", "password", "address", "path", "camera"]);
 const CHANGES = new Set(["add", "change", "order", "remove"]);
+/** What only someone who sets up a camera needs to hear. To others it just isn't answering. */
+const ABOUT_LINK = new Set(["password", "address", "path"]);
 /** Why there's no still, for an assistant to pass on. */
 const WHY = {
   password: "it wants another user name or password. Someone can change its link on the frame, in Cameras",
@@ -78,7 +80,7 @@ export default async function start(rails) {
   const why = (said) => (NOES.has(said?.no) ? said.no : "camera");
 
   /** A screen's offer goes to the helper, and its answer comes back. `no` says why there isn't one, for the view to put in words. */
-  async function watch({ camera, large, offer }) {
+  async function watch({ camera, large, offer }, linked) {
     if (typeof offer !== "string" || !offer.startsWith("v=0") || offer.length > 50_000) return Response.json({ error: "The screen sent something the cameras can't use." }, { status: 400 });
     const known = cameras?.find((c) => c.id === camera);
     if (!known) return Response.json({ no: "gone" });
@@ -86,7 +88,8 @@ export default async function start(rails) {
     try {
       const said = await home.ask({ do: "watch", camera, large: large === true && known.large, offer }, { seconds: 20 });
       if (typeof said?.answer === "string" && said.answer.startsWith("v=0")) return Response.json({ answer: said.answer });
-      return Response.json({ no: why(said) });
+      const no = why(said);
+      return Response.json({ no: linked && ABOUT_LINK.has(no) ? "camera" : no });
     } catch {
       // The helper has the details in its log, where links to cameras are left out.
       return Response.json({ no: home.connected ? "camera" : "helper" });
@@ -201,6 +204,9 @@ export default async function start(rails) {
     async fetch(request) {
       const { pathname, searchParams } = new URL(request.url);
       const what = `${request.method} ${pathname}`;
+      // A phone or screen that came in with a link watches, but sets nothing up, unless the family switched that on.
+      const linked = !!request.headers.get("x-frame-link");
+      if (linked && pathname === "/change") return Response.json({ error: "Only someone who signs in can change that." }, { status: 403 });
       if (what === "GET /state") return Response.json({ connected: home.connected, cameras });
       if (what === "GET /cameras") {
         const q = (searchParams.get("q") ?? "").trim().toLowerCase();
@@ -208,7 +214,7 @@ export default async function start(rails) {
         return Response.json(q || !found.length ? found : [ALL, ...found]);
       }
       const body = request.method === "POST" ? ((await request.json().catch(() => null)) ?? {}) : null;
-      if (what === "POST /watch") return watch(body);
+      if (what === "POST /watch") return watch(body, linked);
       if (what === "POST /change") {
         if (!CHANGES.has(body.do)) return Response.json({ error: "Not found" }, { status: 404 });
         // One at a time, so the list we end up with is the newest.

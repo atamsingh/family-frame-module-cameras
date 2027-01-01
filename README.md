@@ -49,7 +49,7 @@ cameras come back by themselves.
 
 About ten minutes, once.
 
-**1. Add the module.** On your frame: Settings, Modules, Add a module, and paste `atamsingh/family-frame-module-cameras`.
+**1. Add the module.** On your frame: Settings, Modules, Add, and paste `atamsingh/family-frame-module-cameras`.
 
 **2. Start the helper.** On the computer at home, install Docker and start it. Then open Terminal, paste this and press Enter:
 
@@ -88,7 +88,7 @@ If an assistant is connected to your frame, it can look for you. Ask things like
 
 It takes a picture at that moment, looks at it, and tells you what it sees and when the picture was taken.
 
-**It's off until you allow it.** On your frame, open Settings, Assistants, and tick "Take a picture with a camera and look at it" for the
+**It's off until you allow it.** On your frame, open Settings, AI and keys, and tick "Take a picture with a camera and look at it" for the
 assistant that may. The others can't. If your helper is from before version 1.1.0, [update it](#update-it) first.
 
 **The picture leaves your home.** It goes through your frame to the company that runs the assistant, and their rules say what happens to
@@ -112,7 +112,7 @@ it there. Your frame and the helper don't save it, and take one only when somebo
 | This screen can't play this camera's video | Try the camera's other link, or set the camera to H.264 |
 | This browser can't show live video | It has no WebRTC. Use a newer browser |
 | An assistant says the helper needs an update | Follow [Update it](#update-it), both parts |
-| An assistant says it can't take pictures | Tick it for that assistant in Settings, Assistants. If it's ticked already, refresh the connection in the assistant's own settings, so it sees what's new |
+| An assistant says it can't take pictures | Tick it for that assistant in Settings, AI and keys. If it's ticked already, refresh the connection in the assistant's own settings, so it sees what's new |
 | Can't reach your frame | The screen has lost its connection. What's playing plays on |
 
 The helper's log also says what it can't use in `settings.txt`, by line.
@@ -137,6 +137,8 @@ yours to that if the computer is a small one. It also makes pictures appear fast
 | **What the frame sends** | About 6 kB each time a picture starts, and close to nothing while it plays |
 
 - Use a frame with an address that starts with `https`. With plain `http`, others on your network could read a link while you add it.
+- A phone or screen that came in with a link from you can watch the cameras, but not add or change them, unless you switch on **Modules can be
+  set up here** for it in Settings.
 - Anyone who's signed in to your frame can add, change and remove cameras, but can't see a link. A camera password is best one
   that only watches, if your camera has such accounts.
 - The helper only opens `rtsp` and `rtsps` links. It listens on one port, 8555, for the video.

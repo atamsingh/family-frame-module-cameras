@@ -24,8 +24,8 @@ async function open(kept = new Map()) {
     timezone: () => "Asia/Kolkata",
     helper: (id) => (assert.equal(id, "home"), helper),
   });
-  const call = async (path, body) => {
-    const r = await server.fetch(new Request(`http://frame/${path}`, body && { method: "POST", body: JSON.stringify(body) }));
+  const call = async (path, body, headers) => {
+    const r = await server.fetch(new Request(`http://frame/${path}`, { headers, ...(body && { method: "POST", body: JSON.stringify(body) }) }));
     return { status: r.status, body: await r.json() };
   };
   return { call, kept, seen, helper, actions: server.actions, stop: server.stop, say: (body) => hear(body) };
@@ -113,6 +113,30 @@ test("hands a change to the helper, and keeps nothing of a link", async () => {
     Object.assign(console, real);
   }
   assert.ok(!JSON.stringify([[...m.kept], logged]).includes("secret"));
+});
+
+test("a phone or screen with a link watches, and sets nothing up", async () => {
+  const m = await open(), link = "rtsp://me:pass@h/secret";
+  await m.say({ cameras: [{ ...FRONT, link }, GARDEN] });
+  const changes = [{ do: "add", name: "x", link }, { do: "change", camera: "f1", name: "x" }, { do: "change", camera: "f1", link, larger: link }, { do: "order", ids: ["g1", "f1"] }, { do: "remove", camera: "f1" }, {}];
+  for (const from of ["phone", "screen"]) {
+    const answers = [], linked = async (path, body) => { const said = await m.call(path, body, { "x-frame-link": from }); answers.push(said.body); return said; };
+    m.seen.asked.length = 0;
+    m.helper.ask = async (body) => (m.seen.asked.push(body), { answer: "v=0 answer" });
+    for (const body of changes) assert.deepEqual(await linked("change", body), { status: 403, body: { error: "Only someone who signs in can change that." } }, `${from}: ${body.do}`);
+    assert.equal(m.seen.asked.length, 0); // the helper never hears of it
+
+    assert.deepEqual((await linked("state")).body, { connected: true, cameras: [FRONT, GARDEN] });
+    assert.deepEqual((await linked("cameras?q=")).body.map((c) => c.label), ["All of them, one at a time", "Front door", "Garden"]);
+    assert.deepEqual((await linked("watch", { camera: "f1", large: true, offer: "v=0" })).body, { answer: "v=0 answer" });
+    for (const [no, said] of [["password", "camera"], ["address", "camera"], ["path", "camera"], ["gone", "gone"], [link, "camera"]]) {
+      m.helper.ask = async () => ({ no });
+      assert.deepEqual((await linked("watch", { camera: "f1", offer: "v=0" })).body, { no: said });
+    }
+    assert.ok(!/rtsp|secret|pass/.test(JSON.stringify(answers)));
+  }
+  m.helper.ask = async () => ({ cameras: [FRONT, GARDEN], id: "f1" });
+  for (const body of changes.slice(0, -1)) assert.equal((await m.call("change", body)).body.ok, true, body.do);
 });
 
 test("two screens change something at once: one after the other", async () => {

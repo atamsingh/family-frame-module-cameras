@@ -895,12 +895,16 @@ export function swipes(el, { swipe, tap }) {
 
 const NO_HELPER = ["The camera helper isn't connected", "Is the computer it runs on switched on?"];
 
+/** Whether cameras can be set up from this screen. A phone or screen with a link can't, unless the family lets it. An older frame doesn't say. */
+const maySetUp = () => [...mounted].at(-1)?.frame.maySetUp !== false;
+
 /** What's the matter when it's the same for every camera: a heading and what to do. Null when there's something to show. */
 function wholeProblem() {
   if (!canPlay) return ["This browser can't show live video", "Try a newer one, like Chrome or Safari."];
   if (!house.loaded) return house.lost ? ["Can't reach your frame", "Trying again…"] : ["", ""];
   if (house.cameras?.length) return null;
   if (house.cameras && !house.connected) return NO_HELPER;
+  if (!maySetUp()) return ["Not set up yet", "Someone who signs in can add cameras."];
   return house.connected ? ["No cameras yet", "Tap to add one."] : ["Set up your cameras", "Tap to see how."];
 }
 
@@ -1327,19 +1331,19 @@ function mountPage(el, frame) {
   const grid = gridOf(body, { page: true, gap: 0.4 });
   /** The camera that's shown large, or null for all of them. */
   let one = frame.opened?.camera ?? null;
-  const cameFor = one;
+  const cameFor = one, may = frame.maySetUp !== false;
   let setup = null, touched = now(), staying = false;
   pages++;
 
   function draw() {
     const list = house.cameras ?? [];
     // Without cameras there's nothing else to do here.
-    if (canPlay && house.loaded && !list.length && !setup) return openSetup();
+    if (may && canPlay && house.loaded && !list.length && !setup) return openSetup();
     if (one && house.loaded && !list.some((c) => c.id === one)) one = null;
     const alone = list.length === 1, camera = setup ? null : alone ? list[0] : one && list.find((c) => c.id === one);
     find("h1").textContent = setup ? setup.title() : camera ? camera.name : "Cameras";
     for (const s of [".all", ".prev", ".next"]) find(s).hidden = !camera || alone;
-    find(".set").hidden = !!setup || !list.length || (!!camera && !alone);
+    find(".set").hidden = !may || !!setup || !list.length || (!!camera && !alone);
     find(".setup").hidden = !setup;
     find(".grid").hidden = !!setup;
     if (setup) grid.clear();
@@ -1388,7 +1392,7 @@ function mountPage(el, frame) {
   const touch = () => { touched = now(); };
   document.addEventListener("keydown", keys);
   el.addEventListener("pointerdown", touch);
-  if (draft.step && now() - leftSetup < 2000) openSetup(true);
+  if (may && draft.step && now() - leftSetup < 2000) openSetup(true);
 
   return {
     changed() { setup?.changed(); draw(); },
@@ -1469,5 +1473,7 @@ export function mount(el, frame) {
   view.changed();
   frame.onRefresh(() => void load());
   void load();
-  return () => { mounted.delete(view); view.done(); leave(view); };
+  // Letters that arrive late have another width, so a message that was made to fit may not.
+  document.fonts?.addEventListener("loadingdone", view.changed);
+  return () => { document.fonts?.removeEventListener("loadingdone", view.changed); mounted.delete(view); view.done(); leave(view); };
 }
