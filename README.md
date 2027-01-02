@@ -6,8 +6,10 @@ Your cameras at home on your wall, live, day and night. For any camera with an R
 
 - **One camera** on a tile: go to the next or the one before with the arrows or a swipe, or always show the same one. Or
   **all of them** on one tile. A very small tile, like on a phone, has no arrows. Swiping works there too.
+- **All of them fill their tile.** They're equally large, or one is large with the others around it, whichever shows the most. Tap a small
+  one to make it the large one. After three minutes the first one is large again. Tap the large one to open the full page.
 - **Any size**, from a small tile to the whole wall. In a tile of another shape than the picture you still see all of it, apart from a
-  sliver at most, and the camera's name goes next to it or under it.
+  sliver at most, and the camera's name goes on it, next to it or under it.
 - **A full page** with every camera. Tap one to see it large.
 - A red dot and the word **Live** mean the picture is live right now. If it stops, the screen says so and connects again.
 

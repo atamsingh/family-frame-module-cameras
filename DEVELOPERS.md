@@ -73,12 +73,19 @@ for a link. A file that can't be read is kept as `cameras.json.broken`.
 
 ## Every size
 
-Two functions in `views.js` decide where things go in a tile, from the room there is and not from a list of sizes. Both have tests.
+A few functions in `views.js` decide where things go in a tile, from the room there is and not from a list of sizes. They have tests.
 
-- `spread` puts the cameras in rows or columns that fill the tile, whichever shows them largest. When they don't come out even, the
-  first ones get more room, so no spot stays empty. `howMany` keeps every picture at least 4em wide: when there are more cameras
-  than that allows, the last spot says "and 3 more".
-- `settle` does one picture. It fills its place when at most 10% of the width or 16% of the height falls off. Otherwise all of it is
+- `layout` puts several cameras in a tile. It tries all in rows, all in columns, and the first one large with the others in one or two
+  blocks next to it or below it, each place with the shape of its own camera's picture. It takes the one with the most picture. Equal
+  pictures, few sizes and nothing tiny count as a bonus, so there's one large one only when that gives clearly more. At 12x12, four
+  equal ones were 56% picture, and this is 99%.
+- `howMany` keeps every picture at least 4em wide: when there are more cameras than that allows, the last spot says "and 3 more".
+- `among` does one of those pictures. The name is on it, or in a line under it, and never in a panel of its own. At most 12% of the width
+  or 16% of the height falls off.
+- **Another large one:** a tap on a small picture makes it trade places with the first. `makeLarge` only changes where the elements are, never
+  their order: a video that's moved in the document stops. So the connections go on, and the large one shows the usual picture too, not
+  the larger one from the full page. It's back to the first after three minutes without a touch on the tile.
+- `settle` does a single picture, in a tile with one camera. It fills its place when at most 10% of the width or 16% of the height falls off. Otherwise all of it is
   there, and the name goes in the room beside or under it, on a very blurred copy of the picture: a canvas of 3 by 2 pixels, drawn once
   a second.
 - `arrows` puts the arrows to other cameras at the ends of the tile, next to the middle of a 16:9 picture. They don't move with what a

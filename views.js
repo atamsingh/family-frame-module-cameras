@@ -323,7 +323,7 @@ function leave(view) {
 
 // ---- One camera on the screen ------------------------------------------------------------------------------------
 
-/** What to say on a picture that isn't live, in full and for a small one. */
+/** What to say on a picture that isn't live, in full and for a small one. In a tiny one it's one of the words below. */
 const WORDS = {
   connecting: ["Connecting…", "Connecting…"],
   still: ["The picture stopped. One moment…", "Stopped"],
@@ -338,6 +338,7 @@ const WORDS = {
   unplayable: ["This screen can't play this camera's video.", "Can't play it"],
   tap: ["Tap to start the video.", "Tap to start"],
 };
+const TINY = { connecting: "…", still: "Stopped", stopped: "Stopped", full: "Tap", tap: "Tap" };
 /** More about a camera that doesn't answer, for whoever is setting it up. */
 const DETAILS = {
   password: "The camera says the user name or password in the link is wrong.",
@@ -355,6 +356,9 @@ const sight = typeof IntersectionObserver === "function" && new IntersectionObse
   pump();
 });
 
+/** Width / height of what each camera sent last. */
+const shapes = new Map();
+
 /** Full pages of ours that are open. They have the screen to themselves, so tiles let go of their video. */
 let pages = 0;
 
@@ -371,7 +375,7 @@ const lookAround = () => setTimeout(() => { for (const f of feeds.values()) for 
 
 class Look {
   constructor({ page = false, scale = 1 } = {}) {
-    Object.assign(this, { page, scale, lettered: "", small: false, arrow: 0, feed: null, next: null, onScreen: !sight, under: 0, unpainted: 0, painted: false, waiting: 0, blocked: false, said: null });
+    Object.assign(this, { page, scale, several: false, lettered: "", small: false, tiny: false, arrow: 0, feed: null, next: null, onScreen: !sight, under: 0, unpainted: 0, painted: false, waiting: 0, blocked: false, said: null });
     const el = (this.el = document.createElement("div"));
     el.className = "look";
     el.look = this;
@@ -399,6 +403,11 @@ class Look {
   get inSight() { return this.onScreen && (this.page || (!pages && this.under < 2)); }
   lookUp() { if (!this.page) this.under = this.onScreen && covered(this.el) ? this.under + 1 : 0; }
   get aspect() { return this.video.videoWidth ? this.video.videoWidth / this.video.videoHeight : 0; }
+  /** The same, or what it was the last time: a camera that stops for a moment keeps its place. */
+  get shape() {
+    if (this.aspect && this.camera) shapes.set(this.camera.id, this.aspect);
+    return this.aspect || shapes.get(this.camera?.id) || WIDE;
+  }
 
   /**
    * Which camera to show, and whether in its larger picture. What already plays stays until the other is there. `trying`
@@ -534,7 +543,7 @@ class Look {
     const { state } = this;
     if (this.el.dataset.state !== state) { this.el.dataset.state = state; this.fit(); }
     const [full, short] = WORDS[state] ?? ["", ""];
-    const words = this.small ? short : full + (["live", "still", "connecting"].includes(state) ? "" : ago(this.feed?.lastLive));
+    const words = this.tiny && full ? (TINY[state] ?? "No picture") : this.small ? short : full + (["live", "still", "connecting"].includes(state) ? "" : ago(this.feed?.lastLive));
     if (words !== this.said) this.words.textContent = this.said = words;
     this.letters();
   }
@@ -557,9 +566,10 @@ class Look {
       this.video.style.objectFit = cut(w, h, this.aspect) <= 0.02 ? "cover" : "contain";
     } else {
       const em = parseFloat(getComputedStyle(this.el).fontSize) || 16;
-      this.how = fitIn(this.el, settle(w, h, this.aspect || WIDE, em, this.name.textContent.length, this.arrow, leastFor(em)), this.video, this.state === "live");
-      const small = w < 11 * em || h < 5.5 * em;
-      if (small !== this.small) { this.small = small; this.el.classList.toggle("small", small); this.changed(); }
+      const shape = this.shape, least = leastFor(em);
+      this.how = fitIn(this.el, this.several ? among(w, h, shape, em, least) : settle(w, h, shape, em, this.name.textContent.length, this.arrow, least), this.video, this.state === "live");
+      const small = w < 11 * em || h < 5.5 * em, tiny = w < 4.5 * em;
+      if (small !== this.small || tiny !== this.tiny) { this.tiny = tiny; this.small = small; this.el.classList.toggle("small", small); this.changed(); }
       this.letters();
     }
     this.reshaped?.();
@@ -665,48 +675,125 @@ function lookCut(el) {
 const wholeCut = (whole) => { const words = whole.querySelector(".words"); return over(words) || words.offsetWidth > whole.clientWidth || words.offsetHeight > whole.clientHeight; };
 
 /** Puts it there. While there's no live picture, the name is at the bottom and the rest is for what's the matter. */
-function fitIn(el, { how, picture, label, size }, video, live) {
+function fitIn(el, { how, picture, label, size, off = 0 }, video, live) {
   const put = (e, at) => at ? Object.assign(e.style, { left: `${at[0]}px`, top: `${at[1]}px`, width: `${at[2]}px`, height: `${at[3]}px` }) : e.removeAttribute("style");
   put(video, picture);
-  video.style.objectFit = how === "fill" ? "cover" : "contain";
+  video.style.objectFit = how === "fill" || off ? "cover" : "contain";
   const foot = el.querySelector(".foot");
   el.dataset.how = live ? how : "fill";
   put(foot, live && label);
   if (live && label) foot.style.fontSize = `calc(${size}px * var(--letters, 1))`;
+  // It starts on the picture. A long one may go on over what's next to it.
+  else if (live && how === "on") { const [x, y] = picture, room = (by) => `calc(${by}px + var(--in))`; Object.assign(foot.style, { left: room(x), bottom: room(y) }); }
   return how;
 }
 
 /**
- * Room for n cameras that fills all of w by h, as [left, top, width, height]: in rows, or in columns next to each other,
- * whichever shows them largest. When they don't come out even, the first ones get the most room, instead of leaving a spot empty.
+ * The same for one of several cameras in a tile, where the picture comes first. The name is on it, or in a line under it when there's room
+ * left anyway. Never next to it. In a wide place a little of the sky and the ground also falls off when that only makes the picture larger.
+ * The sides, where the door may be, only do when the picture then fills its place, or all but a sliver. `off` is how much that is.
  */
-export function spread(n, w, h, gap, aspect = WIDE) {
-  let best = { score: 0, places: [] };
-  for (const across of [false, true]) {
-    // Columns are rows with everything the other way around.
-    const [W, H, shape] = across ? [h, w, 1 / aspect] : [w, h, aspect];
-    for (let lines = 1; lines <= n; lines++) {
-      const counts = Array.from({ length: lines }, (_, i) => Math.floor((n + i) / lines));
-      const wide = (count) => (W - gap * (count - 1)) / count, sum = counts.reduce((t, c) => t + wide(c), 0);
-      const places = [];
-      let y = 0, score = 0;
-      for (const count of counts) {
-        const pw = wide(count), ph = ((H - gap * (lines - 1)) * pw) / sum;
-        for (let i = 0; i < count; i++) places.push(across ? [y, i * (pw + gap), ph, pw] : [i * (pw + gap), y, pw, ph]);
-        score += count * Math.min(pw, ph * shape) * (across ? aspect : 1);
-        y += ph + gap;
-      }
-      // All as large as each other is calmer to look at, when it's close.
-      if (n % lines === 0) score *= 1.1;
-      if (score > best.score + 0.5) best = { score, places };
+export function among(w, h, aspect, em, least = 0.56 * em) {
+  const off = cut(w, h, aspect), tall = w / h < aspect;
+  if (off <= (tall ? OFF_SIDES + 0.02 : OFF_HEIGHT)) return { how: "fill", picture: [0, 0, w, h], off };
+  if (!tall) { const pw = (h * aspect) / (1 - OFF_HEIGHT); return { how: "on", picture: [(w - pw) / 2, 0, pw, h], off: OFF_HEIGHT }; }
+  const whole = w / aspect, under = h - whole;
+  if (under < least * 1.4) { const ph = whole / (1 - OFF_SIDES); return { how: "on", picture: [0, (h - ph) / 2, w, ph], off: OFF_SIDES }; }
+  // A caption, not a heading. In a tall place it stays close to the picture.
+  const size = between(least, Math.min(w * 0.05, under * 0.55), 1.3 * em), lh = under < 4 * size ? under : 2 * size, y = (under - lh) / 2;
+  return { how: "line", picture: [0, y, w, whole], label: [0, y + whole, w, lh], size, off: 0 };
+}
+
+// An arrangement is a number, which is one camera, or ["row", …] or ["column", …] of arrangements.
+const upTo = (n, from = 0) => Array.from({ length: n }, (_, i) => from + i);
+const group = (way, list) => (list.length === 1 ? list[0] : [way, ...list]);
+const other = (way) => (way === "row" ? "column" : "row");
+/** All n in rows, or in columns. When they don't come out even, the first ones get the most room, instead of leaving a spot empty. */
+function inLines(n) {
+  const all = [];
+  for (const way of ["row", "column"]) for (let lines = 1; lines <= n; lines++) {
+    let from = 0;
+    all.push(group(other(way), upTo(lines).map((i) => { const count = Math.floor((n + i) / lines); from += count; return group(way, upTo(count, from - count)); })));
+  }
+  return all;
+}
+/** Every block of equal rows for `count` cameras. */
+function blocks(count, from) {
+  return upTo(count, 1).filter((cols) => count % cols === 0).map((cols) => group("column", upTo(count / cols).map((row) => group("row", upTo(cols, from + row * cols)))));
+}
+/** The first one large, and the others next to it, below it or both, in one or two blocks. */
+function withOneLarge(n) {
+  const all = [];
+  for (const way of ["row", "column"]) {
+    for (const rest of blocks(n - 1, 1)) all.push([way, 0, rest]);
+    for (let count = 1; count < n - 1; count++) for (const a of blocks(count, 1)) for (const b of blocks(n - 1 - count, 1 + count)) {
+      all.push([way, 0, [other(way), a, b]], [other(way), [way, 0, a], b], [other(way), [way, 0, b], a]);
     }
+  }
+  return all;
+}
+
+/** Width / height of an arrangement in which every picture is whole and nothing is left over. */
+function shapeOf(what, shapes) {
+  if (typeof what === "number") return shapes[what];
+  const [way, ...parts] = what, all = parts.map((p) => shapeOf(p, shapes));
+  return way === "row" ? all.reduce((sum, s) => sum + s, 0) : 1 / all.reduce((sum, s) => sum + 1 / s, 0);
+}
+/** Stretched to fill w by h, which changes the shape of every place equally. */
+function put(what, shapes, [x, y, w, h], places = []) {
+  if (typeof what === "number") { places[what] = [x, y, w, h]; return places; }
+  const [way, ...parts] = what, row = way === "row", all = parts.map((p) => (row ? shapeOf(p, shapes) : 1 / shapeOf(p, shapes))), sum = all.reduce((t, s) => t + s, 0);
+  let at = 0;
+  parts.forEach((p, i) => {
+    const part = all[i] / sum;
+    put(p, shapes, row ? [x + at * w, y, part * w, h] : [x, y + at * h, w, part * h], places);
+    at += part;
+  });
+  return places;
+}
+const placed = (what, shapes, w, h, gap) => put(what, shapes, [0, 0, w + gap, h + gap]).map(([x, y, pw, ph]) => [x, y, pw - gap, ph - gap]);
+/** How wide the smallest picture is when all of it is in its place. */
+const smallest = (places, shapes) => Math.min(...places.map(([, , w, h], i) => Math.min(w, h * shapes[i])));
+
+/** Whether a place is smaller than another, and not only of another shape. */
+export const smaller = (a, b) => a[2] < b[2] * 0.9 && a[3] < b[3] * 0.9;
+
+/**
+ * Where cameras with these shapes (width / height) go in w by h, as [left, top, width, height]: the arrangement with the most picture. The
+ * first one is never smaller than another. All as large as each other is calmer to look at, so that's what it is unless one large one
+ * gives clearly more picture. In a small tile, where every bit counts, a little more is enough.
+ */
+export function layout(shapes, w, h, gap, em, letters = 0.56 * em) {
+  const n = shapes.length, tile = w / h, all = [...inLines(n), ...(n > 2 ? withOneLarge(n) : [])]
+    .map((what) => { const shape = shapeOf(what, shapes); return { what, fits: Math.min(shape, tile) / Math.max(shape, tile) }; }).sort((a, b) => b.fits - a.fits);
+  // Small enough to see and press. In a tile that has no room for that, as large as it gets.
+  let tiny = Math.max(3 * em, Math.min(3.6 * em, 70)), best = null;
+  const roomy = Math.max(...inLines(n).map((what) => smallest(placed(what, shapes, w, h, gap), shapes)));
+  if (roomy < tiny) tiny = roomy - 0.01;
+  for (const { what, fits } of all) {
+    // What falls off and the calm of equal ones can't make up for more than this.
+    if (best && fits * 1.5 < best.score) break;
+    const places = placed(what, shapes, w, h, gap);
+    const least = smallest(places, shapes);
+    if (least < tiny) continue;
+    let picture = 0;
+    places.forEach(([, , pw, ph], i) => { const at = among(pw, ph, shapes[i], em, letters); picture += at.picture[2] * at.picture[3] * (1 - at.off / 4); });
+    const wide = places.map(([, , pw, ph], i) => Math.min(pw, ph * shapes[i]) / Math.sqrt(shapes[i]));
+    // Equal ones, or nearly, before one that's much larger. Few sizes before many. And none that's hard to see, if it can be helped.
+    const even = (Math.min(...wide) / Math.max(...wide)) ** 2, sizes = places.reduce((found, p) => (found.some((f) => !smaller(p, f) && !smaller(f, p)) ? found : [...found, p]), []).length;
+    let score = (picture / (w * h)) * (1 + 0.2 * even * Math.min(1, least / (16 * em)) + (sizes < 3 ? 0.03 : 0)) * (1 - 0.06 * between(0, 5 - least / em, 2));
+    if (places.some((p, i) => places.slice(0, i).some((before) => smaller(before, p)))) score *= 0.7;
+    if (!best || score > best.score + 0.001) best = { score, places };
   }
   return best.places;
 }
 
 /** How many places there are for n cameras. Fewer than n when pictures would get too small to see: then the last one says how many more there are. */
 export function howMany(n, w, h, gap, em, aspect = WIDE) {
-  for (let m = n; m > 2; m--) if (spread(m, w, h, gap, aspect).every(([, , pw, ph]) => Math.min(pw, ph * aspect) >= 4 * em)) return m;
+  for (let m = n; m > 2; m--) {
+    const shapes = Array(m).fill(aspect);
+    if (inLines(m).some((what) => smallest(placed(what, shapes, w, h, gap), shapes) >= 4 * em - 1)) return m;
+  }
   return Math.min(n, 2);
 }
 
@@ -771,6 +858,8 @@ const css = `
   .tile .foot { --in: max(.35em, var(--radius) * .3); left: var(--in); right: var(--in); bottom: var(--in); font-size: calc(clamp(var(--least, .56em), min(11cqh, 6.5cqw), 1.4em) * var(--letters, 1)); }
   @container (max-width: 13em) { .tile .look:not([data-how="stack"]) .label em { display: none; } .tile .label { padding: 0 .45em; } .tile .dots { padding: 0 .45em; } }
   @container (max-width: 20em) { .tile .long:not([data-how="stack"]) .label em { display: none; } }
+  /* In a tiny one the name is all there's room for. */
+  @container (max-width: 4.5em) { .tile .foot { --in: 2px; } .tile .label { padding: 0 .3em; } .tile .label i { display: none !important; } }
   /* Next to the picture, or under it. */
   .tile [data-how="line"] .foot, .tile [data-how="stack"] .foot { right: auto; bottom: auto; padding: 0 .6em; }
   .tile [data-how="line"] .label, .tile [data-how="line"] .dots, .tile [data-how="stack"] .label, .tile [data-how="stack"] .dots { padding: 0; background: none; }
@@ -969,16 +1058,19 @@ function gridOf(host, { page, gap, scale = 1 }) {
   const grid = host.querySelector(".grid"), whole = host.querySelector(".whole"), words = whole.querySelectorAll("b, span");
   if (page) whole.querySelector(".sign").remove();
   const more = Object.assign(document.createElement("div"), { className: "more", innerHTML: "<span></span>" });
-  let looks = [], large = false, given = [], shape = WIDE;
+  let looks = [], large = false, given = [], known = "", places = [];
+  /** The camera someone made the large one, until they've been gone for a while. */
+  let lead = null;
 
   const room = () => { const em = parseFloat(getComputedStyle(host).fontSize) || 16; return { w: grid.clientWidth, h: grid.clientHeight, em, g: gap * em }; };
+  const shapesNow = () => looks.map((l) => l.shape);
   /** The usual shape of these pictures. */
-  const usual = () => { const all = looks.map((l) => l.aspect).filter(Boolean).sort((a, b) => a - b); return all[all.length >> 1] ?? WIDE; };
+  const usual = () => { const all = shapesNow().sort((a, b) => a - b); return all[all.length >> 1] ?? WIDE; };
 
   const lay = () => {
     const { w, h, em, g } = room();
     if (!w || !h || !looks.length) return;
-    if (!page) return layTile(w, h, g);
+    if (!page) return layTile(w, h, g, em);
     const fits = large && looks[0].aspect ? [looks[0].aspect, looks[0].aspect] : [WIDE, WIDE];
     const cell = arrange(looks.length, w, h, g, ...fits);
     grid.style.gap = `${g}px`;
@@ -991,13 +1083,46 @@ function gridOf(host, { page, gap, scale = 1 }) {
       l.changed();
     });
   };
-  /** All of the tile is for the pictures. When they don't all fit, the last place says how many more there are. */
-  function layTile(w, h, g) {
-    shape = usual();
-    const places = spread(looks.length + (more.isConnected ? 1 : 0), w, h, g, shape);
+  /**
+   * All of the tile is for the pictures. When they don't all fit, the last place says how many more there are. The one that's large has
+   * changed places with the first. Only where they are changes, never the order of the elements: a video that's taken out and put back stops.
+   */
+  function layTile(w, h, g, em) {
+    known = shapesNow().join();
+    const at = looks.map((_, i) => i), chosen = looks.findIndex((l) => l.camera.id === lead);
+    const put = () => layout([...at.map((i) => looks[i].shape), ...(more.isConnected ? [WIDE] : [])], w, h, g, em, leastFor(em));
+    if (chosen > 0) [at[0], at[chosen]] = [chosen, 0];
+    let found = put();
+    // All the same size: then there's no large one, and everyone is in their own place.
+    if (chosen > 0 && !found.some((p) => smaller(p, found[0]))) { at.sort((a, b) => a - b); found = put(); }
+    places = [];
+    at.forEach((i, j) => { places[i] = found[j]; });
+    if (more.isConnected) places.push(found.at(-1));
+    const first = found[0];
     [...looks.map((l) => l.el), more].forEach((e, i) => { if (places[i]) ["left", "top", "width", "height"].forEach((side, j) => { e.style[side] = `${places[i][j]}px`; }); });
-    for (const l of looks) l.fit();
+    looks.forEach((l, i) => {
+      l.little = smaller(places[i], first);
+      l.several = places.length > 1;
+      l.el.setAttribute("aria-label", `${l.camera.name}. ${l.little ? "Makes it the large one" : "Opens it on the full page"}`);
+      l.fit();
+    });
     if (more.isConnected && scale !== 1) letter(more, scale, () => over(more));
+  }
+  /** Another one large, or the first one again with null. They glide to their new places while they play. */
+  function makeLarge(id) {
+    if (lead === id) return;
+    const before = new Map(looks.map((l, i) => [l, places[i]]));
+    lead = id;
+    lay();
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    looks.forEach((l, i) => {
+      const from = before.get(l), to = places[i];
+      if (!from || !to || from.every((x, j) => Math.abs(x - to[j]) < 1)) return;
+      l.el.style.zIndex = l.little ? 1 : 2;
+      const glide = l.el.animate?.([{ transformOrigin: "0 0", transform: `translate(${from[0] - to[0]}px, ${from[1] - to[1]}px) scale(${from[2] / to[2]}, ${from[3] / to[3]})` }, { transformOrigin: "0 0", transform: "none" }], { duration: 280, easing: "ease-out" });
+      if (glide) glide.onfinish = glide.oncancel = () => { l.el.style.zIndex = ""; };
+      else l.el.style.zIndex = "";
+    });
   }
   const resized = new ResizeObserver(() => (page ? lay() : shown.show(given)));
   resized.observe(grid);
@@ -1036,10 +1161,10 @@ function gridOf(host, { page, gap, scale = 1 }) {
       for (const l of before) if (!looks.includes(l)) l.done();
       looks.forEach((l, i) => {
         // A tile looks again at which grid is best once it knows the shape of the pictures.
-        l.reshaped = large ? lay : page ? null : () => { if (usual() !== shape) lay(); };
+        l.reshaped = large ? lay : page ? null : () => { if (shapesNow().join() !== known) lay(); };
         l.el.tabIndex = 0;
         l.el.setAttribute("role", "button");
-        l.el.setAttribute("aria-label", large ? `${l.camera.name}. Back to all cameras` : `${l.camera.name}. Shows it large`);
+        if (page) l.el.setAttribute("aria-label", large ? `${l.camera.name}. Back to all cameras` : `${l.camera.name}. Shows it large`);
         if (grid.children[i] !== l.el) grid.insertBefore(l.el, grid.children[i] ?? null);
       });
       lay();
@@ -1048,6 +1173,8 @@ function gridOf(host, { page, gap, scale = 1 }) {
     /** Nothing at all, like while cameras are being set up. */
     clear() { for (const l of looks) l.done(); looks = []; tell(null); },
     tick() { for (const l of looks) l.tick(); if (looks.length) tell(same()); },
+    makeLarge,
+    get lead() { return lead; },
     anyLive: () => looks.some((l) => l.state === "live"),
     done() { resized.disconnect(); this.clear(); },
   };
@@ -1062,14 +1189,30 @@ function rowEnds(i, n, { cols, w }, width, gap) {
 
 const onKey = (e, act) => { if (e.target.look && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); act(e.target.look); } };
 
+/** How long a camera that someone made large stays so after the last touch. */
+const AWHILE = 3 * 60_000;
+/** Which one that is in each tile, and when it was last touched. Kept outside the view, which is made anew when its size changes. */
+const madeLarge = new Map();
+
 function mountAll(el, frame) {
   el.innerHTML = `<style>${css}</style><div class="tile"></div>`;
-  const tile = el.querySelector(".tile");
+  const tile = el.querySelector(".tile"), box = el.getBoundingClientRect(), place = `${Math.round(box.x)} ${Math.round(box.y)}`;
   const grid = gridOf(tile, { page: false, gap: 0.2, scale: frame.text });
+  const keep = (id) => { if (id) madeLarge.set(place, { id, at: now() }); else madeLarge.delete(place); grid.makeLarge(id); };
   const open = (look) => { look?.play(); frame.openFull(look ? { camera: look.camera.id } : undefined); };
-  tile.addEventListener("click", (e) => open(e.target.closest?.(".look")?.look));
-  tile.addEventListener("keydown", (e) => onKey(e, open));
-  return { changed: () => grid.show(house.cameras ?? []), tick: () => grid.tick(), done: () => grid.done() };
+  /** A small one becomes the large one. Any other opens the page, and so does one that this screen can't play next to the others. */
+  const tap = (look) => {
+    if (!look?.little || look.state === "full") return open(look);
+    look.play();
+    keep(look.camera.id);
+  };
+  const back = () => { const made = madeLarge.get(place); if (made && now() - made.at > AWHILE) keep(null); };
+  tile.addEventListener("pointerdown", () => { const made = madeLarge.get(place); if (made) made.at = now(); });
+  tile.addEventListener("click", (e) => tap(e.target.closest?.(".look")?.look));
+  tile.addEventListener("keydown", (e) => onKey(e, tap));
+  back();
+  grid.makeLarge(madeLarge.get(place)?.id ?? null);
+  return { changed: () => grid.show(house.cameras ?? []), tick: () => { back(); grid.tick(); }, done: () => grid.done() };
 }
 
 // ---- Setting up --------------------------------------------------------------------------------------------------
@@ -1454,9 +1597,9 @@ function mountExample(el, frame) {
       return;
     }
     const arrow = putArrows(el.querySelector(".one"), one, w, h, em);
-    spread(looks.length, w, h, g).forEach(([x, y, lw, lh], i) => {
+    layout(looks.map(() => WIDE), w, h, g, em, leastFor(em)).forEach(([x, y, lw, lh], i) => {
       Object.assign(looks[i].style, { left: `${x}px`, top: `${y}px`, width: `${lw}px`, height: `${lh}px` });
-      fitIn(looks[i], settle(lw, lh, WIDE, em, 0, arrow, leastFor(em)), looks[i].querySelector("svg:not(.glow)"), true);
+      fitIn(looks[i], one ? settle(lw, lh, WIDE, em, 0, arrow, leastFor(em)) : among(lw, lh, WIDE, em, leastFor(em)), looks[i].querySelector("svg:not(.glow)"), true);
       letter(looks[i], frame.text ?? 1, () => lookCut(looks[i]));
     });
   };

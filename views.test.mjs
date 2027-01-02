@@ -1,7 +1,7 @@
 // Checks how pictures are laid out, and swiping. The rest of the views needs a browser. Run it with: node --test
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { arrange, arrows, howMany, letter, pause, settle, spread, swipes } from "./views.js";
+import { among, arrange, arrows, howMany, layout, letter, pause, settle, smaller, swipes } from "./views.js";
 
 const WIDE = 16 / 9;
 
@@ -93,23 +93,61 @@ test("hardly anything falls off at the sides, where the door may be", () => {
   assert.deepEqual([how(12, 3), how(3, 8), how(6, 4, 3 / 4)], ["stack", "stack", "stack"]);
 });
 
+/** Where n cameras of one shape go in a tile of c by r cells, and how much of it is picture. */
+const GAP = 0.2 * EM, tile = (n, c, r, aspect = WIDE, gap = GAP) => layout(Array(n).fill(aspect), px(c), px(r), gap, EM);
+const share = (places, c, r, aspect = WIDE) => places.reduce((sum, [, , w, h]) => { const { picture } = among(w, h, aspect, EM); return sum + picture[2] * picture[3]; }, 0) / (px(c) * px(r));
+const sizesIn = (places) => places.reduce((found, p) => (found.some((f) => !smaller(p, f) && !smaller(f, p)) ? found : [...found, p]), []).length;
+
 test("a tile is filled by its cameras, without an empty spot", () => {
-  for (let n = 1; n <= 12; n++) for (const aspect of [WIDE, 4 / 3, 3 / 4]) for (let c = 4; c <= 21; c += 1) for (let r = 2; r <= 20; r += 3) {
-    const w = px(c), h = px(r), places = spread(n, w, h, 0, aspect), what = `${n} in ${c}x${r}`;
+  for (let n = 1; n <= 12; n++) for (const aspect of [WIDE, 4 / 3, 3 / 4]) for (let c = 3; c <= 21; c += 1) for (let r = 2; r <= 20; r += 3) {
+    const w = px(c), h = px(r), places = tile(n, c, r, aspect, 0), what = `${n} in ${c}x${r}`;
     assert.equal(places.length, n);
     assert.ok(places.every((p) => inside(p, w, h)), what);
     assert.ok(places.every((a, i) => places.slice(i + 1).every((b) => apart(a, b))), what);
     assert.ok(Math.abs(places.reduce((sum, p) => sum + p[2] * p[3], 0) - w * h) < 1, what);
-    assert.ok(places.every((p) => p[2] * p[3] <= places[0][2] * places[0][3] + 1), `${what}: the first is never the smallest`);
+    assert.ok(places.every((p) => !smaller(places[0], p)), `${what}: the first is never the smaller one`);
   }
 });
 
 test("cameras are next to each other in a low tile and below each other in a tall one", () => {
   const same = (list) => new Set(list.map(Math.round)).size;
-  const low = spread(4, px(12), px(2), 5), tall = spread(3, px(6), px(12), 5), grid = spread(4, px(12), px(7), 5);
+  const low = tile(4, 12, 2), tall = tile(3, 6, 12), grid = tile(4, 12, 7);
   assert.deepEqual([same(low.map((p) => p[1])), same(low.map((p) => p[0]))], [1, 4]);
   assert.deepEqual([same(tall.map((p) => p[1])), same(tall.map((p) => p[0]))], [3, 1]);
   assert.deepEqual([same(grid.map((p) => p[1])), same(grid.map((p) => p[0]))], [2, 2]);
+});
+
+test("one is large where that gives clearly more picture, and they're equal where that's about as good", () => {
+  for (const [c, r] of [[12, 12], [6, 6], [4, 4], [12, 4], [6, 4], [6, 2], [3, 3]]) {
+    const places = tile(4, c, r), got = share(places, c, r);
+    assert.ok(places.slice(1).every((p) => smaller(p, places[0])), `4 in ${c}x${r}: one large`);
+    assert.ok(got > 0.95, `4 in ${c}x${r}: ${got}`);
+  }
+  for (const [n, c, r] of [[4, 12, 8], [4, 12, 6], [4, 12, 2], [4, 6, 12], [2, 12, 12], [8, 12, 12], [6, 12, 4], [9, 12, 6]]) assert.equal(sizesIn(tile(n, c, r)), 1, `${n} in ${c}x${r}: equal`);
+  // Small ones are large enough to see and to press.
+  for (let n = 3; n <= 9; n++) for (const [c, r] of [[12, 12], [12, 8], [6, 8], [12, 6], [6, 6], [12, 4], [6, 4], [4, 4]]) {
+    if (howMany(n, px(c), px(r), GAP, EM) === n) assert.ok(tile(n, c, r).every((p) => p[2] >= 80 && p[3] >= 44), `${n} in ${c}x${r}`);
+  }
+});
+
+test("cameras of other shapes get places of their own shape", () => {
+  const shapes = [3 / 4, WIDE, 4 / 3, WIDE, WIDE];
+  for (const [c, r] of [[12, 12], [12, 8], [6, 8], [12, 6], [6, 6], [6, 4], [4, 4]]) {
+    layout(shapes, px(c), px(r), GAP, EM).forEach(([, , w, h], i) => assert.equal(among(w, h, shapes[i], EM).how, "fill", `${i} in ${c}x${r}`));
+  }
+});
+
+test("the name is on the picture or in a line under it, and little falls off", () => {
+  for (const aspect of [WIDE, 4 / 3, 3 / 4]) for (let w = 80; w <= 1900; w += 45) for (let h = 46; h <= 1800; h += 53) {
+    const { how, picture, label, size, off } = among(w, h, aspect, EM), what = `${w}x${h}, ${aspect}`;
+    assert.ok(inside(picture, w, h), what);
+    assert.ok(off >= 0 && off <= 0.16 + 1e-9, `${what}: ${off} falls off`);
+    if (w / h < aspect) assert.ok(off <= 0.12 + 1e-9, `${what}: ${off} falls off at the sides`);
+    assert.ok(Math.abs(1 - Math.min(aspect, picture[2] / picture[3]) / Math.max(aspect, picture[2] / picture[3]) - off) < 1e-9, `${what}: it says what falls off`);
+    if (how !== "line") { assert.ok(!label, what); continue; }
+    assert.ok(inside(label, w, h) && apart(picture, label) && off === 0, `${what}: under all of it`);
+    assert.ok(size >= 0.56 * EM && size <= 1.3 * EM && size * 1.4 <= label[3] + 1 && label[3] <= 4 * size, `${what}: a caption, ${size} in ${label[3]}`);
+  }
 });
 
 test("says how many more there are when pictures would get too small", () => {
